@@ -4,7 +4,7 @@ import { convertPdf, ConvertError } from "./converter.js";
 import { buildEpub } from "./epub.js";
 import { inspectEpub, EpubError } from "./epubin.js";
 
-export const APP_VERSION = "4";
+export const APP_VERSION = "5";
 window.__appVersion = APP_VERSION;       // index.html prüft das (veralteter Code im Offline-Speicher?)
 
 const base = new URL(".", import.meta.url);
@@ -59,6 +59,13 @@ function refreshAddress() {
 }
 $("stk-link").href = `https://www.${amazonSite()}/sendtokindle`;
 useDesktopMode(!CAN_SHARE_FILES);
+// Personal link: …/Page/#kindle=name@kindle.com fills in the address once and saves it on this device.
+// The part after "#" is never sent to the server and is removed from the address bar right away.
+{
+  const fromLink = new URLSearchParams(location.hash.slice(1)).get("kindle")?.trim();
+  if (fromLink && /^[^@\s]+@(free\.)?kindle\.(com|cn)$/i.test(fromLink)) store.set("kindleAddress", fromLink);
+  if (location.hash.includes("kindle=")) history.replaceState(null, "", location.pathname + location.search);
+}
 $("kindle").value = store.get("kindleAddress") || store.get("kindleAdresse");
 refreshAddress();
 $("kindle").addEventListener("input", () => { store.set("kindleAddress", $("kindle").value.trim()); refreshAddress(); });
