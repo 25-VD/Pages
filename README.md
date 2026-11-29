@@ -38,7 +38,7 @@ Diese werden vorher automatisch in fließenden Text umgewandelt (siehe unten).
 
 ## Web-App fürs Handy (iPhone, iPad, Android)
 
-**https://25-vd.github.io/Page/** · Oberfläche auf Englisch · Quellcode in `docs/`
+**https://25-vd.github.io/Pages/** · Oberfläche auf Englisch · Quellcode in `docs/`
 
 Schickt **PDFs und EPUBs** vom Handy an den Kindle. Alles läuft im Browser, die Datei wird
 nirgends hochgeladen.
@@ -68,7 +68,7 @@ fremden Bibliotheken und keine Server-Aufrufe.
 ## Installation von GitHub (auf jedem Mac)
 
 ```bash
-git clone https://github.com/25-VD/Page.git ~/books2kindle
+git clone https://github.com/25-VD/Pages.git ~/books2kindle
 ```
 
 Danach `~/books2kindle/Books2Kindle.command` doppelklicken. Neue Version holen:

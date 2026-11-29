@@ -59,7 +59,7 @@ function refreshAddress() {
 }
 $("stk-link").href = `https://www.${amazonSite()}/sendtokindle`;
 useDesktopMode(!CAN_SHARE_FILES);
-// Personal link: …/Page/#kindle=name@kindle.com fills in the address once and saves it on this device.
+// Personal link: …/Pages/#kindle=name@kindle.com fills in the address once and saves it on this device.
 // The part after "#" is never sent to the server and is removed from the address bar right away.
 {
   const fromLink = new URLSearchParams(location.hash.slice(1)).get("kindle")?.trim();
