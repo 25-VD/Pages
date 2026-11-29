@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PDF → Kindle</title>
+  <meta name="description" content="PDFs auf dem Handy in Kindle-Bücher mit einstellbarer Schriftgröße umwandeln. Alles passiert auf deinem Gerät.">
+  <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15171c" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PDF → Kindle">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <img class="logo" src="icons/icon-192.png" alt="" width="44" height="44">
+      <div>
+        <h1>PDF → Kindle</h1>
+        <p class="sub">Macht aus einer PDF ein Kindle-Buch, bei dem du Schriftgröße und Schriftart frei einstellen kannst.</p>
+      </div>
+    </header>
+
+    <!-- 1. Auswahl -->
+    <section id="step-pick" class="card">
+      <label class="btn btn-primary btn-big" for="file">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        PDF auswählen
+      </label>
+      <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+      <p class="hint">Bücher aus Apple Books findest du in der <b>Dateien</b>-App unter <b>iCloud Drive → Books</b> (falls die iCloud-Synchronisierung für Books an ist). Sonst in Books: PDF öffnen → Teilen → <i>In Dateien sichern</i>.</p>
+    </section>
+
+    <!-- 2. Fortschritt -->
+    <section id="step-work" class="card" hidden>
+      <p class="file-name" id="work-name"></p>
+      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="bar"><div id="bar-fill"></div></div>
+      <p class="hint" id="work-text">Wird geöffnet …</p>
+    </section>
+
+    <!-- 3. Ergebnis -->
+    <section id="step-done" class="card" hidden>
+      <div class="result-head">
+        <img id="cover" class="cover" alt="" hidden>
+        <div>
+          <p class="ok">✓ Umgewandelt</p>
+          <p class="stats" id="stats"></p>
+        </div>
+      </div>
+
+      <label class="field"><span>Titel</span><input id="title" type="text" autocomplete="off"></label>
+      <label class="field"><span>Autor</span><input id="author" type="text" autocomplete="off"></label>
+
+      <button class="btn btn-primary btn-big" id="share" type="button">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        An den Kindle senden
+      </button>
+      <div class="send-help">
+        <p>Im Teilen-Menü <b>Mail</b> wählen und an deine Kindle-Adresse schicken.</p>
+        <div class="addr" id="addr-row" hidden>
+          <code id="addr-show"></code>
+          <button class="btn btn-small" id="copy" type="button">Kopieren</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <button class="btn" id="download" type="button">Datei sichern</button>
+        <button class="btn" id="toggle-preview" type="button" aria-expanded="false">Vorschau</button>
+      </div>
+
+      <div id="preview-wrap" hidden>
+        <div class="preview-bar">
+          <span>So fließt der Text am Kindle:</span>
+          <span class="sizes">
+            <button class="btn btn-small" id="smaller" type="button" aria-label="Schrift kleiner">A−</button>
+            <button class="btn btn-small" id="bigger" type="button" aria-label="Schrift größer">A+</button>
+          </span>
+        </div>
+        <article id="preview" class="reader" lang="de"></article>
+      </div>
+
+      <button class="btn btn-ghost" id="again" type="button">Weitere PDF umwandeln</button>
+    </section>
+
+    <!-- Fehler -->
+    <section id="step-error" class="card" hidden>
+      <p class="err" id="err-title"></p>
+      <p class="hint" id="err-text"></p>
+      <button class="btn btn-primary" id="share-original" type="button" hidden>Original-PDF senden</button>
+      <button class="btn btn-ghost" id="again2" type="button">Andere PDF wählen</button>
+    </section>
+
+    <!-- Einstellungen & Hilfe -->
+    <section class="card quiet">
+      <label class="field">
+        <span>Deine Kindle-Adresse <small>(nur zum Kopieren, bleibt auf diesem Gerät)</small></span>
+        <input id="kindle" type="email" inputmode="email" autocomplete="off" placeholder="name_123@kindle.com">
+      </label>
+      <details>
+        <summary>Einmalig einrichten</summary>
+        <ol class="steps">
+          <li><b>Kindle-Adresse finden:</b> amazon.de → Konto → <i>Inhalte und Geräte</i> → <i>Einstellungen</i> → <i>Einstellungen für persönliche Dokumente</i>.</li>
+          <li><b>Absender freigeben:</b> Auf derselben Seite die E-Mail-Adresse, mit der du am Handy Mails schickst, als <i>genehmigte Adresse</i> eintragen. Sonst nimmt Amazon nichts an.</li>
+          <li><b>Als App aufs Handy:</b> In Safari unten auf Teilen tippen → <i>Zum Home-Bildschirm</i>.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Was die Umwandlung macht</summary>
+        <p>Kopf- und Fußzeilen und Seitenzahlen werden entfernt, Zeilen wieder zu Absätzen zusammengefügt (auch über Seitenwechsel), Silbentrennungen aufgelöst, Kapitel erkannt und ein Inhaltsverzeichnis erstellt. Fett, kursiv, Fußnotenzeichen und Bilder bleiben erhalten.</p>
+        <p><b>Gut geeignet:</b> Romane, Sachbücher, Berichte. <b>Weniger:</b> Noten, Formulare, Comics, viele Tabellen oder Formeln – die besser als PDF senden. Eingescannte PDFs (nur Bilder) lassen sich nicht umwandeln.</p>
+      </details>
+    </section>
+
+    <footer class="foot">
+      <p>🔒 Deine PDF verlässt das Gerät nicht – die Umwandlung läuft komplett im Browser.</p>
+      <p>Nutzt <a href="https://mozilla.github.io/pdf.js/" rel="noopener">pdf.js</a> von Mozilla.</p>
+    </footer>
+  </main>
+</body>
+</html>

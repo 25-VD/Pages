@@ -132,6 +132,7 @@ class Para:
         self.page = page
         self.runs: list[list] = []
         self.first_y = self.last_y = None     # Lage auf der Seite (für Spaltenwechsel)
+        self.indent = False                   # erste Zeile eingerückt?
 
     @property
     def text(self) -> str:
@@ -472,6 +473,7 @@ class Converter:
                 new_para = big_gap or indent or bool(short_prev) or size_change or bullet
             if new_para:
                 cur = Para("li" if BULLET.match(ln.text) else "p", 0, ln.page)
+                cur.indent = ln.x0 - left > 0.8 * body
                 out.append(("para", cur))
             cur.add_line(ln)
             prev = ln
@@ -480,6 +482,16 @@ class Converter:
     @staticmethod
     def merge_across(items: list) -> list:
         """Absätze zusammenfügen, die durch Seiten-/Spaltenwechsel getrennt wurden."""
+        # Nutzt das Buch Einzüge für neue Absätze? Dann ist ein Absatz ohne Einzug
+        # oben auf einer neuen Seite die Fortsetzung des vorherigen.
+        normal, last_kind = [], "h"
+        for kind, val in items:
+            if kind != "para":
+                continue
+            if val.kind == "p" and last_kind != "h":       # nicht direkt nach Überschrift
+                normal.append((kind, val))
+            last_kind = val.kind
+        uses_indent = len(normal) >= 5 and sum(i[1].indent for i in normal) >= 0.6 * len(normal)
         out: list = []
         for it in items:
             if it[0] == "para":
@@ -488,6 +500,10 @@ class Converter:
                     continue
                 prev_i = next((i for i in range(len(out) - 1, -1, -1) if out[i][0] == "para"), None)
                 prev = out[prev_i][1] if prev_i is not None else None
+                if (prev and para.kind == "p" and prev.kind == "p" and uses_indent and not para.indent
+                        and para.page != prev.page and SENTENCE_END.search(prev.text) and out[-1][0] == "para"):
+                    prev.merge(para)
+                    continue
                 if prev and para.kind == "p" and prev.kind in ("p", "li") \
                         and not SENTENCE_END.search(prev.text):
                     # Seiten- oder Spaltenwechsel: neue Seite, oder es geht weiter oben weiter

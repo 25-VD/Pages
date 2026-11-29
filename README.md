@@ -36,6 +36,30 @@ Diese werden vorher automatisch in fließenden Text umgewandelt (siehe unten).
      Datenschutz & Sicherheit → Festplattenvollzugriff → Terminal* einschalten.
    * *„Terminal möchte Mail steuern“*: das ist der Versand über Apple Mail.
 
+## Web-App fürs Handy (iPhone, iPad, Android)
+
+Im Ordner `docs/` liegt eine Web-App, die PDFs **direkt auf dem Handy** in Kindle-Bücher mit
+einstellbarer Schrift umwandelt, nach denselben Regeln wie die Mac-Version. Die PDF wird dabei
+nirgends hochgeladen, alles läuft im Browser.
+
+**Adresse:** https://25-vd.github.io/Page/ (nach dem Einrichten von GitHub Pages, siehe unten)
+
+So geht's:
+
+1. Seite in Safari öffnen → Teilen → **Zum Home-Bildschirm**. Danach verhält sie sich wie eine App und läuft auch offline.
+2. Einmal unten die Kindle-Adresse eintragen. Sie bleibt nur auf dem Gerät.
+3. **PDF auswählen**: Bücher aus Apple Books liegen in der Dateien-App unter *iCloud Drive → Books*
+   (wenn die iCloud-Synchronisierung für Books an ist).
+4. Nach der Umwandlung **An den Kindle senden** → *Mail* → an die Kindle-Adresse schicken.
+   Mit **Vorschau** siehst du vorher, wie der Text bei verschiedenen Schriftgrößen fließt.
+
+**GitHub Pages einrichten (einmalig):** Das Repository muss dafür öffentlich sein (bei kostenlosen
+Konten). Danach: *Settings → Pages → Build and deployment → Source: Deploy from a branch →
+Branch: `main`, Ordner: `/docs`* → Save. Nach 1–2 Minuten ist die Seite erreichbar.
+
+Technik: pdf.js 6.4.299 von Mozilla (Apache-2.0) liegt unter `docs/vendor/pdfjs/`, sonst keine
+fremden Bibliotheken und keine Server-Aufrufe.
+
 ## Installation von GitHub (auf jedem Mac)
 
 ```bash
