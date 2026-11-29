@@ -18,7 +18,7 @@
   <script>
     // Läuft noch alter Programmcode aus dem Offline-Speicher? Dann Speicher leeren und einmal neu laden.
     window.addEventListener("load", function () {
-      var WANT = "3", KEY = "reloaded-for-" + WANT;
+      var WANT = "4", KEY = "reloaded-for-" + WANT;
       if (window.__appVersion === WANT) return;
       try { if (sessionStorage.getItem(KEY)) return; sessionStorage.setItem(KEY, "1"); } catch (e) { return; }
       var clear = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : Promise.resolve();
@@ -74,14 +74,21 @@
 
       <button class="btn btn-primary btn-big" id="share" type="button">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        Send to Kindle
+        <span id="share-label">Send to Kindle</span>
       </button>
-      <div class="send-help">
+      <div class="send-help" id="help-share">
         <p>In the share sheet, choose <b>Mail</b> and send it to your Kindle address.</p>
         <div class="addr" id="addr-row" hidden>
           <code id="addr-show"></code>
           <button class="btn btn-small" id="copy" type="button">Copy</button>
         </div>
+      </div>
+      <div class="send-help" id="help-desktop" hidden>
+        <p><b>This browser can't hand files to Mail directly.</b> The button saves the book to your Downloads folder. Then send it one of these ways:</p>
+        <ol class="help-steps">
+          <li><b>Easiest:</b> open <a id="stk-link" href="https://www.amazon.com/sendtokindle" target="_blank" rel="noopener">Amazon “Send to Kindle”</a>, sign in, and drag the downloaded file onto the page.</li>
+          <li><b>By email:</b> <a id="mail-link" href="mailto:">write an email to your Kindle address</a> and attach the downloaded file.</li>
+        </ol>
       </div>
 
       <div class="row">

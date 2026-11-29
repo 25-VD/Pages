@@ -4,7 +4,7 @@ import { convertPdf, ConvertError } from "./converter.js";
 import { buildEpub } from "./epub.js";
 import { inspectEpub, EpubError } from "./epubin.js";
 
-export const APP_VERSION = "3";
+export const APP_VERSION = "4";
 window.__appVersion = APP_VERSION;       // index.html prüft das (veralteter Code im Offline-Speicher?)
 
 const base = new URL(".", import.meta.url);
@@ -16,6 +16,28 @@ const PDF_OPTS = {
 const MAIL_LIMIT = 20 * 1024 * 1024;   // above this, iCloud Mail sends a "Mail Drop" link, which Amazon rejects
 
 const $ = (id) => document.getElementById(id);
+
+// Can this browser pass files to the system share sheet (iPhone/iPad, Android, Safari on Mac)?
+// Chrome/Firefox on a computer usually can't – then we download and explain the next step.
+const CAN_SHARE_FILES = (() => {
+  try { return !!navigator.canShare?.({ files: [new File(["x"], "test.epub", { type: "application/epub+zip" })] }); }
+  catch { return false; }
+})();
+
+function amazonSite() {
+  const [lang, region = ""] = (navigator.language || "en-US").toLowerCase().split("-");
+  const byRegion = { gb: "amazon.co.uk", de: "amazon.de", at: "amazon.de", ch: "amazon.de", fr: "amazon.fr", it: "amazon.it",
+    es: "amazon.es", nl: "amazon.nl", jp: "amazon.co.jp", ca: "amazon.ca", au: "amazon.com.au", in: "amazon.in", br: "amazon.com.br", mx: "amazon.com.mx" };
+  const byLang = { de: "amazon.de", fr: "amazon.fr", it: "amazon.it", es: "amazon.es", nl: "amazon.nl", ja: "amazon.co.jp" };
+  return byRegion[region] || byLang[lang] || "amazon.com";
+}
+
+function useDesktopMode(on) {
+  $("share-label").textContent = on ? "Download for Kindle" : "Send to Kindle";
+  $("help-share").hidden = on;
+  $("help-desktop").hidden = !on;
+  $("download").hidden = on;                 // the main button already downloads
+}
 const steps = ["step-pick", "step-work", "step-done", "step-error"];
 const show = (id) => steps.forEach((s) => { $(s).hidden = s !== id; });
 
@@ -31,7 +53,12 @@ function refreshAddress() {
   const a = $("kindle").value.trim();
   $("addr-row").hidden = !a;
   $("addr-show").textContent = a;
+  const subject = state?.result?.title ? `?subject=${encodeURIComponent(state.result.title)}` : "";
+  $("mail-link").href = `mailto:${a.replace(/[^\w.+@-]/g, "")}${subject}`;
+  $("mail-link").textContent = a ? `write an email to ${a}` : "write an email to your Kindle address (enter it below)";
 }
+$("stk-link").href = `https://www.${amazonSite()}/sendtokindle`;
+useDesktopMode(!CAN_SHARE_FILES);
 $("kindle").value = store.get("kindleAddress") || store.get("kindleAdresse");
 refreshAddress();
 $("kindle").addEventListener("input", () => { store.set("kindleAddress", $("kindle").value.trim()); refreshAddress(); });
@@ -134,6 +161,7 @@ function sizeWarning(size) {
 // ---------------------------------------------------------------- Results
 
 function showPdfResult(r) {
+  queueMicrotask(refreshAddress);
   const s = r.stats;
   const parts = [`${s.pages} ${s.pages === 1 ? "page" : "pages"}`, `${s.chapters} ${s.chapters === 1 ? "chapter" : "chapters"}`];
   const imgs = s.images + s.graphicPages;
@@ -154,6 +182,7 @@ function showPdfResult(r) {
 }
 
 function showEpubResult(r) {
+  queueMicrotask(refreshAddress);
   $("done-title").textContent = "✓ Ready to send";
   $("book-title").textContent = r.author ? `${r.title} — ${r.author}` : r.title;
   $("book-title").hidden = false;
@@ -225,16 +254,20 @@ function currentFile() {
 // ---------------------------------------------------------------- Send / save
 
 async function shareFile(file) {
-  if (navigator.canShare?.({ files: [file] })) {
+  if (CAN_SHARE_FILES && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: file.name });
+      return;
     } catch (e) {
-      if (e?.name !== "AbortError") download(file);   // cancelled = not an error
+      if (e?.name === "AbortError") return;        // cancelled = not an error
+      useDesktopMode(true);                        // sharing failed: fall back to download
     }
-  } else {
-    download(file);
-    alert("This browser can't share files – the file was saved instead. Email it to your Kindle address.");
   }
+  download(file);
+  const help = $("help-desktop");
+  help.hidden = false;
+  help.classList.remove("flash"); void help.offsetWidth; help.classList.add("flash");
+  help.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function download(file) {
