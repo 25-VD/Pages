@@ -96,6 +96,7 @@ Welche Bücher? (z. B. 1,3,5-7 | a = alle | n = alle neuen | s = Suche | q = End
 Gib Nummern ein und wähl dann **[s] senden** oder **[e] exportieren**. Nach ein paar Minuten
 sind die Bücher auf dem Kindle.
 
+* **`k` = Kindle-Adresse ändern**: geht im Menü jederzeit, auch kurz vor dem Senden (`[k] andere Kindle-Adresse`).
 * **`n` = alle neuen**: das Tool merkt sich, was schon gesendet wurde. So kannst du regelmäßig
   nur die neu hinzugefügten Bücher schicken.
 * **☁ iCloud**: Bücher, die nur in iCloud liegen, lädt das Tool automatisch herunter.

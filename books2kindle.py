@@ -544,16 +544,31 @@ def ask_pdf_mode(default: str, question: str = "Wie sollen die PDFs auf den Kind
     return keys[int(a) - 1] if a.isdigit() and 1 <= int(a) <= len(keys) else default
 
 
+def ask_kindle_address(cfg: dict) -> None:
+    while True:
+        k = ask("Kindle-E-Mail-Adresse (…@kindle.com)", cfg.get("kindle", "")).strip()
+        if "@" in k and k.lower().endswith(("@kindle.com", "@free.kindle.com", "@kindle.cn")):
+            cfg["kindle"] = k
+            return
+        warn("Das sieht nicht nach einer Kindle-Adresse aus (endet auf @kindle.com).")
+
+
+def change_kindle_address(cfg: dict) -> None:
+    """Nur die Kindle-Adresse ändern (aus dem Menü heraus)."""
+    old = cfg.get("kindle", "")
+    ask_kindle_address(cfg)
+    save_json(CONFIG_FILE, cfg)
+    if cfg["kindle"] != old:
+        ok(f"Kindle-Adresse geändert: {cfg['kindle']}")
+        warn("Deine Absender-Adresse muss bei Amazon genehmigt sein – die Liste gilt für alle "
+             "Kindles deines Amazon-Kontos.")
+
+
 def setup(cfg: dict) -> dict:
     info(c("\nEinrichtung", "1"))
     info("Deine Send-to-Kindle-Adresse findest du auf amazon.de → Konto → "
          "Inhalte und Geräte → Einstellungen → Einstellungen für persönliche Dokumente.")
-    while True:
-        k = ask("Kindle-E-Mail-Adresse (…@kindle.com)", cfg.get("kindle", ""))
-        if "@" in k and k.lower().endswith(("@kindle.com", "@free.kindle.com", "@kindle.cn")):
-            cfg["kindle"] = k
-            break
-        warn("Das sieht nicht nach einer Kindle-Adresse aus (endet auf @kindle.com).")
+    ask_kindle_address(cfg)
 
     info("\nVersand: [1] Apple Mail (empfohlen, nutzt dein Mail-Konto)  [2] SMTP direkt")
     m = ask("Auswahl", "2" if cfg.get("method") == "smtp" else "1")
@@ -911,12 +926,15 @@ def interactive(cfg: dict, libraries: list[Path]) -> int:
     while True:
         try:
             sel = input(c("\nWelche Bücher? ", "1") +
-                        "(z. B. 1,3,5-7 | a = alle | n = alle neuen | s = Suche | q = Ende): ")
+                        "(z. B. 1,3,5-7 | a = alle | n = alle neuen | s = Suche | k = Kindle-Adresse | q = Ende): ")
         except EOFError:
             return 0
         sel = sel.strip()
         if sel.lower() in ("q", "quit", "exit", ""):
             return 0
+        if sel.lower() == "k":
+            change_kindle_address(cfg)
+            continue
         if sel.lower() == "s":
             term = ask("Suchbegriff")
             hits = [(i, b) for i, b in enumerate(books, 1)
@@ -936,7 +954,12 @@ def interactive(cfg: dict, libraries: list[Path]) -> int:
             continue
         info(f"\n{len(selected)} ausgewählt: " + ", ".join(b.title for b in selected[:5])
              + (" …" if len(selected) > 5 else ""))
-        act = ask(f"[s] an {cfg['kindle']} senden  [e] in Ordner exportieren  [x] abbrechen", "s").lower()
+        while True:
+            act = ask(f"[s] an {cfg['kindle']} senden  [k] andere Kindle-Adresse  "
+                      "[e] in Ordner exportieren  [x] abbrechen", "s").lower()
+            if not act.startswith("k"):
+                break
+            change_kindle_address(cfg)
         pdf_mode = cfg.get("pdf_mode", "epub")
         if act[:1] in ("s", "e") and any(b.kind == "pdf" for b in selected):
             pdf_mode = ask_pdf_mode(pdf_mode)
