@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.DS_Store
+# Eigene Einstellungen & Verlauf liegen außerhalb (~/.config/books2kindle) – nie im Repo
+*.epub
+*.pdf
