@@ -88,6 +88,7 @@ export function buildEpub({ title, author, lang, items, images, cover }) {
   const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
   // nav.xhtml (zweistufig)
+  const tocTitle = { de: "Inhalt", fr: "Table des matières", es: "Índice", it: "Indice", nl: "Inhoud" }[lang] || "Contents";
   const top = Math.min(...toc.map((t) => t[0]));
   const parts = ["<ol>"];
   let openLi = false, inSub = false;
@@ -108,9 +109,9 @@ export function buildEpub({ title, author, lang, items, images, cover }) {
   const nav = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}">
-<head><meta charset="utf-8"/><title>Inhalt</title></head>
+<head><meta charset="utf-8"/><title>${tocTitle}</title></head>
 <body>
-<nav epub:type="toc" id="toc"><h1>Inhalt</h1>
+<nav epub:type="toc" id="toc"><h1>${tocTitle}</h1>
 ${parts.join("\n")}
 </nav>
 </body>
@@ -191,22 +192,27 @@ function crc32(data) {
 }
 
 export function zipStore(entries) {
+  return zipWrite(entries.map(([name, data]) => ({ name, data, method: 0, crc: crc32(data), usize: data.length })));
+}
+
+// Schreibt ZIP-Einträge. data ist bei method 8 bereits komprimiert (z. B. 1:1 aus einem
+// vorhandenen EPUB übernommen), dann müssen crc und usize mitgegeben werden.
+export function zipWrite(entries) {
   const chunks = [], central = [];
   let offset = 0;
   const DOS_TIME = 0, DOS_DATE = (0 << 9) | (1 << 5) | 1;      // 1980-01-01
-  for (const [name, data] of entries) {
+  for (const { name, data, method, crc, usize } of entries) {
     const nameBytes = enc.encode(name);
-    const crc = crc32(data);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);
     local.setUint16(6, 0x0800, true);                 // UTF-8-Dateinamen
-    local.setUint16(8, 0, true);                      // gespeichert (keine Kompression)
+    local.setUint16(8, method, true);
     local.setUint16(10, DOS_TIME, true);
     local.setUint16(12, DOS_DATE, true);
     local.setUint32(14, crc, true);
     local.setUint32(18, data.length, true);
-    local.setUint32(22, data.length, true);
+    local.setUint32(22, usize, true);
     local.setUint16(26, nameBytes.length, true);
     local.setUint16(28, 0, true);
     chunks.push(new Uint8Array(local.buffer), nameBytes, data);
@@ -216,12 +222,12 @@ export function zipStore(entries) {
     cen.setUint16(4, 20, true);
     cen.setUint16(6, 20, true);
     cen.setUint16(8, 0x0800, true);
-    cen.setUint16(10, 0, true);
+    cen.setUint16(10, method, true);
     cen.setUint16(12, DOS_TIME, true);
     cen.setUint16(14, DOS_DATE, true);
     cen.setUint32(16, crc, true);
     cen.setUint32(20, data.length, true);
-    cen.setUint32(24, data.length, true);
+    cen.setUint32(24, usize, true);
     cen.setUint16(28, nameBytes.length, true);
     cen.setUint32(42, offset, true);
     central.push(new Uint8Array(cen.buffer), nameBytes);
@@ -240,3 +246,5 @@ export function zipStore(entries) {
   for (const c of all) { out.set(c, pos); pos += c.length; }
   return out;
 }
+
+export { crc32 };

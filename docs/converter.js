@@ -261,7 +261,7 @@ async function extractPage(pdfjs, doc, pno) {
 
 async function canvasToJpeg(canvas, quality = 0.85) {
   const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", quality));
-  if (!blob) throw new Error("Bild konnte nicht erzeugt werden");
+  if (!blob) throw new Error("Could not create image");
   return new Uint8Array(await blob.arrayBuffer());
 }
 
@@ -298,13 +298,13 @@ export async function convertPdf(pdfjs, data, opts = {}) {
     doc = await task.promise;
   } catch (e) {
     task?.destroy();
-    if (e?.name === "PasswordException") throw new ConvertError("password", "Die PDF ist passwortgeschützt.");
-    throw new ConvertError("broken", "Die Datei ist beschädigt oder keine gültige PDF.");
+    if (e?.name === "PasswordException") throw new ConvertError("password", "This PDF is password-protected.");
+    throw new ConvertError("broken", "The file is damaged or not a valid PDF.");
   }
 
   try {
     const meta = (await doc.getMetadata().catch(() => null))?.info || {};
-    const title = (opts.title || meta.Title || "").trim() || (opts.fileName || "Buch").replace(/\.pdf$/i, "");
+    const title = (opts.title || meta.Title || "").trim() || (opts.fileName || "Book").replace(/\.pdf$/i, "");
     const author = (opts.author || meta.Author || "").trim();
     const n = doc.numPages;
     const stats = { pages: n, chapters: 0, images: 0, graphicPages: 0, furnitureRemoved: 0, coverSkipped: 0, language: "de" };
@@ -318,7 +318,7 @@ export async function convertPdf(pdfjs, data, opts = {}) {
 
     const totalChars = pages.reduce((s, p) => s + p.chars, 0);
     if (totalChars < 20 * n && totalChars < 2000) {
-      throw new ConvertError("scanned", "Die PDF enthält keinen Text (vermutlich eingescannt).");
+      throw new ConvertError("scanned", "This PDF contains no text (probably scanned).");
     }
 
     // 2) Kopf-/Fußzeilen, Grundschriftgröße

@@ -38,26 +38,31 @@ Diese werden vorher automatisch in fließenden Text umgewandelt (siehe unten).
 
 ## Web-App fürs Handy (iPhone, iPad, Android)
 
-Im Ordner `docs/` liegt eine Web-App, die PDFs **direkt auf dem Handy** in Kindle-Bücher mit
-einstellbarer Schrift umwandelt, nach denselben Regeln wie die Mac-Version. Die PDF wird dabei
-nirgends hochgeladen, alles läuft im Browser.
+**https://25-vd.github.io/Page/** · Oberfläche auf Englisch · Quellcode in `docs/`
 
-**Adresse:** https://25-vd.github.io/Page/ (nach dem Einrichten von GitHub Pages, siehe unten)
+Schickt **PDFs und EPUBs** vom Handy an den Kindle. Alles läuft im Browser, die Datei wird
+nirgends hochgeladen.
+
+* **PDF:** wird nach denselben Regeln wie die Mac-Version in ein EPUB mit fließendem Text
+  umgewandelt, damit am Kindle Schriftgröße und Schriftart einstellbar sind. Mit *Preview* siehst
+  du vorher, wie der Text umbricht. Titel und Autor lassen sich vor dem Senden ändern.
+* **EPUB:** wird unverändert gesendet. Amazon macht daraus ein Kindle-Buch. Die App prüft vorher
+  auf Kopierschutz (Apple-Book-Store-Käufe und Adobe-DRM gehen nicht) und repariert bei Bedarf die
+  Dateistruktur. EPUBs mit festem Seitenlayout (Bilderbücher, Comics) werden markiert, weil dort
+  die Schrift am Kindle nicht einstellbar ist.
 
 So geht's:
 
 1. Seite in Safari öffnen → Teilen → **Zum Home-Bildschirm**. Danach verhält sie sich wie eine App und läuft auch offline.
 2. Einmal unten die Kindle-Adresse eintragen. Sie bleibt nur auf dem Gerät.
-3. **PDF auswählen**: Bücher aus Apple Books liegen in der Dateien-App unter *iCloud Drive → Books*
+3. **Choose PDF or EPUB**: Bücher aus Apple Books liegen in der Dateien-App unter *iCloud Drive → Books*
    (wenn die iCloud-Synchronisierung für Books an ist).
-4. Nach der Umwandlung **An den Kindle senden** → *Mail* → an die Kindle-Adresse schicken.
-   Mit **Vorschau** siehst du vorher, wie der Text bei verschiedenen Schriftgrößen fließt.
+4. **Send to Kindle** → *Mail* → an die Kindle-Adresse schicken.
+5. Dateien über 20 MB verschickt iCloud Mail als „Mail Drop“-Link, und den nimmt Amazon nicht an.
+   Solche Dateien mit *Save file* sichern und auf amazon.de/sendtokindle hochladen (bis 200 MB).
 
-**GitHub Pages einrichten (einmalig):** Das Repository muss dafür öffentlich sein (bei kostenlosen
-Konten). Danach: *Settings → Pages → Build and deployment → Source: Deploy from a branch →
-Branch: `main`, Ordner: `/docs`* → Save. Nach 1–2 Minuten ist die Seite erreichbar.
-
-Technik: pdf.js 6.4.299 von Mozilla (Apache-2.0) liegt unter `docs/vendor/pdfjs/`, sonst keine
+GitHub Pages: *Settings → Pages → Deploy from a branch → `main` / `/docs`* (Repository muss öffentlich sein).
+Technik: pdf.js 6.4.299 von Mozilla (Apache-2.0) unter `docs/vendor/pdfjs/`, sonst keine
 fremden Bibliotheken und keine Server-Aufrufe.
 
 ## Installation von GitHub (auf jedem Mac)

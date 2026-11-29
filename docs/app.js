@@ -1,7 +1,8 @@
-// app.js – Oberfläche: PDF wählen → im Browser umwandeln → per Teilen-Menü an den Kindle.
+// app.js – UI: pick a PDF or EPUB → convert/check in the browser → send via the share sheet.
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
 import { convertPdf, ConvertError } from "./converter.js";
 import { buildEpub } from "./epub.js";
+import { inspectEpub, EpubError } from "./epubin.js";
 
 const base = new URL(".", import.meta.url);
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", base).href;
@@ -9,27 +10,28 @@ const PDF_OPTS = {
   standardFontDataUrl: new URL("vendor/pdfjs/standard_fonts/", base).href,
   cMapUrl: new URL("vendor/pdfjs/cmaps/", base).href,
 };
+const MAIL_LIMIT = 20 * 1024 * 1024;   // above this, iCloud Mail sends a "Mail Drop" link, which Amazon rejects
 
 const $ = (id) => document.getElementById(id);
 const steps = ["step-pick", "step-work", "step-done", "step-error"];
 const show = (id) => steps.forEach((s) => { $(s).hidden = s !== id; });
 
-let state = null;     // { file, result, epubFile, builtFor, urls: [] }
+let state = null;     // { file, kind, result, outFile, builtFor, urls: [] }
 
-// ---------------------------------------------------------------- Kindle-Adresse (nur lokal)
+// ---------------------------------------------------------------- Kindle address (local only)
 
 const store = {
   get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch { /* privates Fenster */ } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 function refreshAddress() {
   const a = $("kindle").value.trim();
   $("addr-row").hidden = !a;
   $("addr-show").textContent = a;
 }
-$("kindle").value = store.get("kindleAdresse");
+$("kindle").value = store.get("kindleAddress") || store.get("kindleAdresse");
 refreshAddress();
-$("kindle").addEventListener("input", () => { store.set("kindleAdresse", $("kindle").value.trim()); refreshAddress(); });
+$("kindle").addEventListener("input", () => { store.set("kindleAddress", $("kindle").value.trim()); refreshAddress(); });
 
 $("copy").addEventListener("click", async () => {
   const a = $("kindle").value.trim();
@@ -39,11 +41,11 @@ $("copy").addEventListener("click", async () => {
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
     document.execCommand("copy");
   }
-  $("copy").textContent = "Kopiert ✓";
-  setTimeout(() => { $("copy").textContent = "Kopieren"; }, 1800);
+  $("copy").textContent = "Copied ✓";
+  setTimeout(() => { $("copy").textContent = "Copy"; }, 1800);
 });
 
-// ---------------------------------------------------------------- Umwandeln
+// ---------------------------------------------------------------- Pick a file
 
 $("file").addEventListener("change", () => {
   const f = $("file").files?.[0];
@@ -51,32 +53,47 @@ $("file").addEventListener("change", () => {
   if (f) run(f);
 });
 
+const isEpub = (f) => /\.epub$/i.test(f.name) || f.type === "application/epub+zip";
+
 async function run(file) {
   reset(false);
-  state = { file, urls: [] };
+  state = { file, urls: [], kind: isEpub(file) ? "epub" : "pdf" };
   $("work-name").textContent = file.name;
-  $("work-text").textContent = "Wird geöffnet …";
-  setBar(0);
+  $("work-text").textContent = state.kind === "epub" ? "Checking EPUB …" : "Opening …";
+  setBar(state.kind === "epub" ? 40 : 0);
   show("step-work");
   try {
-    const data = new Uint8Array(await file.arrayBuffer());
-    const result = await convertPdf(pdfjs, data, {
-      ...PDF_OPTS,
-      fileName: file.name,
-      onProgress: (i, n, phase) => {
-        // Lesen = 0–70 %, Umwandeln = 70–100 %
-        const p = phase === "lesen" ? (i / n) * 70 : 70 + (i / n) * 30;
-        setBar(p);
-        $("work-text").textContent = phase === "lesen" ? `Seite ${i} von ${n} wird gelesen …` : `Absätze und Kapitel werden aufgebaut …`;
-      },
-    });
-    state.result = result;
-    state.epubFile = makeFile(result.epub, result.title, result.author);
-    state.builtFor = `${result.title}\u0000${result.author}`;
-    showResult(result);
+    if (state.kind === "epub") await runEpub(file);
+    else await runPdf(file);
   } catch (e) {
     showError(e);
   }
+}
+
+async function runPdf(file) {
+  const data = new Uint8Array(await file.arrayBuffer());
+  const result = await convertPdf(pdfjs, data, {
+    ...PDF_OPTS,
+    fileName: file.name,
+    onProgress: (i, n, phase) => {
+      // reading = 0–70 %, building = 70–100 %
+      const p = phase === "lesen" ? (i / n) * 70 : 70 + (i / n) * 30;
+      setBar(p);
+      $("work-text").textContent = phase === "lesen" ? `Reading page ${i} of ${n} …` : "Building paragraphs and chapters …";
+    },
+  });
+  state.result = result;
+  state.outFile = makeFile(result.epub, result.title, result.author);
+  state.builtFor = `${result.title}\u0000${result.author}`;
+  showPdfResult(result);
+}
+
+async function runEpub(file) {
+  const r = await inspectEpub(file);
+  state.result = r;
+  state.outFile = r.file;
+  setBar(100);
+  showEpubResult(r);
 }
 
 function setBar(p) {
@@ -86,36 +103,74 @@ function setBar(p) {
 
 function makeFile(bytes, title, author) {
   const name = `${title}${author ? " - " + author : ""}`
-    .normalize("NFC").replace(/[\/\\:*?"<>|\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim().slice(0, 120) || "Buch";
+    .normalize("NFC").replace(/[\/\\:*?"<>|\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim().slice(0, 120) || "Book";
   return new File([bytes], `${name}.epub`, { type: "application/epub+zip" });
 }
 
-function showResult(r) {
+const mb = (n) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+
+function setCover(bytes, type) {
+  if (!bytes) { $("cover").hidden = true; return; }
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  state.urls.push(url);
+  $("cover").src = url;
+  $("cover").hidden = false;
+}
+
+function setNote(text) {
+  $("note").textContent = text || "";
+  $("note").hidden = !text;
+}
+
+function sizeWarning(size) {
+  return size > MAIL_LIMIT
+    ? `This file is ${mb(size)}. Mail may send it as a “Mail Drop” link, which Amazon doesn't accept. If it doesn't arrive, tap “Save file” and upload it at amazon.com/sendtokindle instead (up to 200 MB).`
+    : "";
+}
+
+// ---------------------------------------------------------------- Results
+
+function showPdfResult(r) {
   const s = r.stats;
-  const parts = [`${s.pages} Seiten`, `${s.chapters} ${s.chapters === 1 ? "Kapitel" : "Kapitel"}`];
+  const parts = [`${s.pages} ${s.pages === 1 ? "page" : "pages"}`, `${s.chapters} ${s.chapters === 1 ? "chapter" : "chapters"}`];
   const imgs = s.images + s.graphicPages;
-  if (imgs) parts.push(`${imgs} ${imgs === 1 ? "Bild" : "Bilder"}`);
-  if (s.furnitureRemoved) parts.push(`${s.furnitureRemoved} Kopf-/Fußzeilen entfernt`);
+  if (imgs) parts.push(`${imgs} ${imgs === 1 ? "image" : "images"}`);
+  if (s.furnitureRemoved) parts.push(`${s.furnitureRemoved} headers/footers removed`);
+  $("done-title").textContent = "✓ Converted";
+  $("book-title").hidden = true;
   $("stats").textContent = parts.join(" · ");
+  $("meta-fields").hidden = false;
   $("title").value = r.title;
   $("author").value = r.author;
-
-  if (r.cover) {
-    const url = URL.createObjectURL(new Blob([r.cover], { type: "image/jpeg" }));
-    state.urls.push(url);
-    $("cover").src = url;
-    $("cover").hidden = false;
-  } else $("cover").hidden = true;
-
-  renderPreview(r.previewHtml);
-  $("preview-wrap").hidden = true;
-  $("toggle-preview").setAttribute("aria-expanded", "false");
-  $("toggle-preview").textContent = "Vorschau";
+  setCover(r.cover, "image/jpeg");
+  setNote(sizeWarning(state.outFile.size));
+  renderPreview(r.previewHtml, r.lang);
+  $("toggle-preview").hidden = false;
+  closePreview();
   show("step-done");
 }
 
-function renderPreview(html) {
-  // Das HTML stammt aus unserem eigenen Konverter (alle Texte sind dort maskiert).
+function showEpubResult(r) {
+  $("done-title").textContent = "✓ Ready to send";
+  $("book-title").textContent = r.author ? `${r.title} — ${r.author}` : r.title;
+  $("book-title").hidden = false;
+  const parts = [`EPUB · ${mb(r.size)}`, "no copy protection"];
+  if (r.repaired) parts.push("file structure fixed");
+  $("stats").textContent = parts.join(" · ");
+  $("meta-fields").hidden = true;
+  setCover(r.cover?.data, r.cover?.type);
+  const notes = [];
+  if (r.fixedLayout) notes.push("This EPUB has a fixed page layout (e.g. a picture book or comic). It will arrive on the Kindle, but the font size can't be changed there.");
+  const w = sizeWarning(r.size);
+  if (w) notes.push(w);
+  setNote(notes.join(" "));
+  $("toggle-preview").hidden = true;
+  closePreview();
+  show("step-done");
+}
+
+function renderPreview(html, lang) {
+  // The HTML comes from our own converter (all text is escaped there).
   const imgUrls = new Map();
   for (const im of state.result.images) {
     const url = URL.createObjectURL(new Blob([im.data], { type: "image/jpeg" }));
@@ -128,17 +183,20 @@ function renderPreview(html) {
     if (imgUrls.has(name)) img.src = imgUrls.get(name); else img.remove();
   });
   doc.querySelectorAll("script, style, iframe, object").forEach((el) => el.remove());
-  const target = $("preview");
-  target.replaceChildren(...doc.body.firstChild.childNodes);
+  $("preview").lang = lang || "";
+  $("preview").replaceChildren(...doc.body.firstChild.childNodes);
 }
 
 function showError(e) {
-  const code = e instanceof ConvertError ? e.code : "other";
+  const code = (e instanceof ConvertError || e instanceof EpubError) ? e.code : "other";
   const texts = {
-    scanned: ["Diese PDF enthält keinen Text", "Sie besteht nur aus Bildern (eingescannt). Daraus lässt sich kein fließender Text machen. Du kannst sie aber als PDF an den Kindle schicken – dort kannst du dann zoomen, aber nicht die Schrift ändern."],
-    password: ["Die PDF ist passwortgeschützt", "Geschützte PDFs lassen sich nicht umwandeln."],
-    broken: ["Die Datei lässt sich nicht öffnen", "Sie ist beschädigt oder keine PDF."],
-    other: ["Das hat leider nicht geklappt", `Fehler: ${e?.message || e}`],
+    scanned: ["This PDF contains no text", "It only consists of images (scanned pages), so it can't be turned into flowing text. You can still send it to your Kindle as a PDF – you can zoom there, but not change the font size."],
+    password: ["This PDF is password-protected", "Protected PDFs can't be converted."],
+    broken: ["This file can't be opened", e?.message || "It is damaged or not a PDF/EPUB."],
+    "drm-apple": ["This book is copy-protected", "Books bought in the Apple Book Store are protected with Apple's DRM and can only be read in Apple Books. They can't be sent to a Kindle."],
+    drm: ["This book is copy-protected", `${e?.message || ""} Copy-protected books can't be sent to a Kindle.`],
+    old: ["Your browser is too old", "Please update iOS / your browser and try again."],
+    other: ["Sorry, that didn't work", `Error: ${e?.message || e}`],
   };
   const [t, d] = texts[code] || texts.other;
   $("err-title").textContent = t;
@@ -147,31 +205,32 @@ function showError(e) {
   show("step-error");
 }
 
-function currentEpub() {
+function currentFile() {
+  if (state.kind === "epub") return state.outFile;
   const t = $("title").value.trim() || state.result.title;
   const a = $("author").value.trim();
   const key = `${t}\u0000${a}`;
   if (key !== state.builtFor) {
     const r = state.result;
     const { epub } = buildEpub({ title: t, author: a, lang: r.lang, items: r.items, images: r.images, cover: r.cover });
-    state.epubFile = makeFile(epub, t, a);
+    state.outFile = makeFile(epub, t, a);
     state.builtFor = key;
   }
-  return state.epubFile;
+  return state.outFile;
 }
 
-// ---------------------------------------------------------------- Senden / Sichern
+// ---------------------------------------------------------------- Send / save
 
 async function shareFile(file) {
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: file.name });
     } catch (e) {
-      if (e?.name !== "AbortError") download(file);   // abgebrochen = kein Fehler
+      if (e?.name !== "AbortError") download(file);   // cancelled = not an error
     }
   } else {
     download(file);
-    alert("Teilen wird von diesem Browser nicht unterstützt – die Datei wurde gespeichert. Schicke sie per Mail an deine Kindle-Adresse.");
+    alert("This browser can't share files – the file was saved instead. Email it to your Kindle address.");
   }
 }
 
@@ -183,24 +242,29 @@ function download(file) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-$("share").addEventListener("click", () => shareFile(currentEpub()));
-$("download").addEventListener("click", () => download(currentEpub()));
+$("share").addEventListener("click", () => shareFile(currentFile()));
+$("download").addEventListener("click", () => download(currentFile()));
 $("share-original").addEventListener("click", () => state?.file && shareFile(state.file));
 
-// ---------------------------------------------------------------- Vorschau
+// ---------------------------------------------------------------- Preview
 
 let previewSize = 17;
+function closePreview() {
+  $("preview-wrap").hidden = true;
+  $("toggle-preview").setAttribute("aria-expanded", "false");
+  $("toggle-preview").textContent = "Preview";
+}
 $("toggle-preview").addEventListener("click", () => {
   const open = $("preview-wrap").hidden;
   $("preview-wrap").hidden = !open;
   $("toggle-preview").setAttribute("aria-expanded", String(open));
-  $("toggle-preview").textContent = open ? "Vorschau ▴" : "Vorschau";
+  $("toggle-preview").textContent = open ? "Preview ▴" : "Preview";
 });
 const setSize = (d) => { previewSize = Math.max(12, Math.min(30, previewSize + d)); $("preview").style.setProperty("--size", `${previewSize}px`); };
 $("smaller").addEventListener("click", () => setSize(-2));
 $("bigger").addEventListener("click", () => setSize(2));
 
-// ---------------------------------------------------------------- Zurücksetzen
+// ---------------------------------------------------------------- Reset
 
 function reset(showPick = true) {
   if (state?.urls) state.urls.forEach((u) => URL.revokeObjectURL(u));
@@ -212,8 +276,8 @@ function reset(showPick = true) {
 $("again").addEventListener("click", () => reset());
 $("again2").addEventListener("click", () => reset());
 
-// ---------------------------------------------------------------- Offline / Home-Bildschirm
+// ---------------------------------------------------------------- Offline / home screen
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  navigator.serviceWorker.register("sw.js").catch(() => { /* ohne Offline-Modus */ });
+  navigator.serviceWorker.register("sw.js").catch(() => { /* no offline mode */ });
 }
