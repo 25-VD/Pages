@@ -39,7 +39,7 @@ Diese werden vorher automatisch in fließenden Text umgewandelt (siehe unten).
 ## Installation von GitHub (auf jedem Mac)
 
 ```bash
-git clone https://github.com/DEIN-KONTO/books2kindle.git ~/books2kindle
+git clone https://github.com/25-VD/Page.git ~/books2kindle
 ```
 
 Danach `~/books2kindle/Books2Kindle.command` doppelklicken. Neue Version holen:
