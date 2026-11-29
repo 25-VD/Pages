@@ -1,5 +1,5 @@
 // sw.js – Offline-Modus. Bei neuen Versionen CACHE hochzählen.
-const CACHE = "pdf2kindle-v2";
+const CACHE = "pdf2kindle-v3";
 const SHELL = [
   "./", "index.html", "styles.css", "app.js", "converter.js", "epub.js", "epubin.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/apple-touch-icon.png",
@@ -18,20 +18,23 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
-  // Seite selbst: erst Netz (damit Updates ankommen), sonst Cache
-  if (req.mode === "navigate") {
-    e.respondWith(fetch(req).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(req, copy));
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== location.origin) return;
+  // pdf.js (vendor/) ändert sich nie: sofort aus dem Cache
+  if (url.pathname.includes("/vendor/")) {
+    e.respondWith(caches.open(CACHE).then(async (c) => {
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok) c.put(req, res.clone());
       return res;
-    }).catch(() => caches.match(req).then((r) => r || caches.match("index.html"))));
+    }));
     return;
   }
-  // Alles andere: Cache sofort, im Hintergrund aktualisieren (auch Schriften von pdf.js)
-  e.respondWith(caches.open(CACHE).then(async (c) => {
-    const hit = await c.match(req);
-    const net = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => hit);
-    return hit || net;
-  }));
+  // Seite und App-Dateien: immer zuerst frisch aus dem Netz, damit Seite und Code
+  // zusammenpassen. Nur ohne Netz aus dem Cache.
+  e.respondWith(fetch(req, { cache: "no-cache" }).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+    return res;
+  }).catch(() => caches.match(req).then((r) => r || (req.mode === "navigate" ? caches.match("index.html") : Response.error()))));
 });

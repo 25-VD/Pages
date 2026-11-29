@@ -15,6 +15,17 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
+  <script>
+    // Läuft noch alter Programmcode aus dem Offline-Speicher? Dann Speicher leeren und einmal neu laden.
+    window.addEventListener("load", function () {
+      var WANT = "3", KEY = "reloaded-for-" + WANT;
+      if (window.__appVersion === WANT) return;
+      try { if (sessionStorage.getItem(KEY)) return; sessionStorage.setItem(KEY, "1"); } catch (e) { return; }
+      var clear = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : Promise.resolve();
+      var upd = navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.update(); })); }) : Promise.resolve();
+      Promise.all([clear, upd]).catch(function () {}).then(function () { location.reload(); });
+    });
+  </script>
 </head>
 <body>
   <main class="wrap">
