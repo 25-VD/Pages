@@ -1,9 +1,10 @@
 // sw.js – Offline-Modus. Bei neuen Versionen CACHE hochzählen.
-const CACHE = "pdf2kindle-v5";
+const CACHE = "pdf2kindle-v6";
 const SHELL = [
   "./", "index.html", "styles.css", "app.js", "converter.js", "epub.js", "epubin.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/apple-touch-icon.png",
-  "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs",
+  "vendor/pdfjs/polyfills.mjs", "vendor/pdfjs/pdf.min.mjs",
+  "vendor/pdfjs/pdf.worker.entry.mjs", "vendor/pdfjs/pdf.worker.min.mjs",
 ];
 
 self.addEventListener("install", (e) => {

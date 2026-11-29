@@ -1,14 +1,15 @@
 // app.js – UI: pick a PDF or EPUB → convert/check in the browser → send via the share sheet.
+import "./vendor/pdfjs/polyfills.mjs";            // must come before pdf.js (older Safari)
 import * as pdfjs from "./vendor/pdfjs/pdf.min.mjs";
 import { convertPdf, ConvertError } from "./converter.js";
 import { buildEpub } from "./epub.js";
 import { inspectEpub, EpubError } from "./epubin.js";
 
-export const APP_VERSION = "5";
+export const APP_VERSION = "6";
 window.__appVersion = APP_VERSION;       // index.html prüft das (veralteter Code im Offline-Speicher?)
 
 const base = new URL(".", import.meta.url);
-pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", base).href;
+pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.entry.mjs", base).href;
 const PDF_OPTS = {
   standardFontDataUrl: new URL("vendor/pdfjs/standard_fonts/", base).href,
   cMapUrl: new URL("vendor/pdfjs/cmaps/", base).href,

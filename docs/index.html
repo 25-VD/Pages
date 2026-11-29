@@ -18,7 +18,7 @@
   <script>
     // Läuft noch alter Programmcode aus dem Offline-Speicher? Dann Speicher leeren und einmal neu laden.
     window.addEventListener("load", function () {
-      var WANT = "5", KEY = "reloaded-for-" + WANT;
+      var WANT = "6", KEY = "reloaded-for-" + WANT;
       if (window.__appVersion === WANT) return;
       try { if (sessionStorage.getItem(KEY)) return; sessionStorage.setItem(KEY, "1"); } catch (e) { return; }
       var clear = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : Promise.resolve();
