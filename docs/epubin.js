@@ -4,7 +4,7 @@
 //   * repairs the container if needed ("mimetype" first and uncompressed, no Apple extras)
 // The book content itself is copied byte for byte, never recompressed.
 
-import { zipWrite, crc32 } from "./epub.js";
+import { zipWrite, crc32 } from "./epub.js?v=7";
 
 const enc = new TextEncoder();
 const FONT_OBFUSCATION = new Set(["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"]);
@@ -67,6 +67,52 @@ const resolve = (base, href) => {
   return out.join("/");
 };
 
+// ---------------------------------------------------------------- Vorschau
+
+const escText = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const INLINE = { EM: "i", I: "i", CITE: "i", STRONG: "b", B: "b", SUP: "sup" };
+const BLOCKS = "h1,h2,h3,h4,h5,h6,p,li,blockquote,dt,dd";
+
+/** Text of an element with only <i>, <b>, <sup> kept. No attributes, no links, no scripts. */
+function inline(node) {
+  let out = "";
+  for (const n of node.childNodes) {
+    if (n.nodeType === 3) out += escText(n.nodeValue);
+    else if (n.nodeType === 1 && !/^(SCRIPT|STYLE|SVG|MATH|IMG|OBJECT|IFRAME)$/i.test(n.tagName)) {
+      if (n.tagName === "BR") { out += " "; continue; }
+      const t = INLINE[n.tagName.toUpperCase()], inner = inline(n);
+      out += t && inner.trim() ? `<${t}>${inner}</${t}>` : inner;
+    }
+  }
+  return out;
+}
+
+/** The first pages of the book as simple, safe HTML – or "" if there is hardly any text. */
+async function previewText(opf, opfDir, get) {
+  const byId = new Map([...opf.getElementsByTagNameNS("*", "item")].map((i) => [i.getAttribute("id"), i]));
+  const html = [];
+  let size = 0, complete = true;
+  for (const ref of opf.getElementsByTagNameNS("*", "itemref")) {
+    const item = byId.get(ref.getAttribute("idref"));
+    if (!item || item.getAttribute("properties")?.includes("nav")) continue;
+    if (size > 16000) { complete = false; break; }
+    const bytes = await get(resolve(opfDir, item.getAttribute("href") || ""));
+    if (!bytes) continue;
+    const doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "text/html");
+    for (const el of doc.querySelectorAll(BLOCKS)) {
+      if (el.querySelector(BLOCKS)) continue;                 // take the innermost block only
+      const text = inline(el).replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const h = /^H([1-6])$/.exec(el.tagName);
+      html.push(h ? `<h${Math.min(3, +h[1])}>${text}</h${Math.min(3, +h[1])}>` : el.tagName === "LI" ? `<p class="li">• ${text}</p>` : `<p>${text}</p>`);
+      size += text.length;
+      if (size > 16000) { complete = false; break; }
+    }
+    if (!complete) break;
+  }
+  return size < 200 ? { html: "", complete: true } : { html: html.join("\n"), complete };
+}
+
 // ---------------------------------------------------------------- Prüfen
 
 export async function inspectEpub(file) {
@@ -91,7 +137,7 @@ export async function inspectEpub(file) {
   // Metadaten
   const container = parseXml((await get("META-INF/container.xml")) || new Uint8Array());
   const opfPath = container?.getElementsByTagNameNS("*", "rootfile")[0]?.getAttribute("full-path");
-  if (!opfPath || !byName.has(opfPath)) throw new EpubError("broken", "This EPUB is missing its table of contents file (OPF).");
+  if (!opfPath || !byName.has(opfPath)) throw new EpubError("broken", "This EPUB is missing its content list (OPF).");
   const opf = parseXml(await get(opfPath));
   if (!opf) throw new EpubError("broken", "The EPUB's OPF file is damaged.");
   const opfDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/")) : "";
@@ -135,5 +181,8 @@ export async function inspectEpub(file) {
     out = new File([file], file.name, { type: "application/epub+zip" });
   }
 
-  return { file: out, title, author, cover, fixedLayout, repaired, size: out.size };
+  let preview = { html: "", complete: true };
+  if (!fixedLayout) try { preview = await previewText(opf, opfDir, get); } catch { /* ohne Vorschau */ }
+
+  return { file: out, title, author, cover, fixedLayout, repaired, preview, lang: text("language")[0] || "", size: out.size };
 }

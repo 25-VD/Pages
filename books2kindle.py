@@ -567,7 +567,7 @@ def change_kindle_address(cfg: dict) -> None:
 def setup(cfg: dict) -> dict:
     info(c("\nEinrichtung", "1"))
     info("Deine Send-to-Kindle-Adresse findest du auf amazon.de → Konto → "
-         "Inhalte und Geräte → Einstellungen → Einstellungen für persönliche Dokumente.")
+         "Inhalte und Geräte → Einstellungen → Persönliche Dokumente-Einstellungen.")
     ask_kindle_address(cfg)
 
     info("\nVersand: [1] Apple Mail (empfohlen, nutzt dein Mail-Konto)  [2] SMTP direkt")

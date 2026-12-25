@@ -1,29 +1,18 @@
 {
-  "name": "PDF → Kindle",
-  "short_name": "PDF→Kindle",
-  "description": "Send PDFs and EPUBs to your Kindle from your phone – PDFs become books with adjustable font size.",
+  "id": "./",
+  "name": "PDF to Kindle",
+  "short_name": "PDF to Kindle",
+  "description": "Turn a PDF into a real Kindle book: text that fits the screen, in the size and font you like.",
   "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f6f3ec",
-  "theme_color": "#f6f3ec",
+  "background_color": "#ffd84f",
+  "theme_color": "#ffd84f",
+  "categories": ["books", "utilities"],
   "icons": [
-    {
-      "src": "icons/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png"
-    },
-    {
-      "src": "icons/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
-    },
-    {
-      "src": "icons/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    }
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

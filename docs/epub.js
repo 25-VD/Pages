@@ -9,12 +9,27 @@ const escAttr = (s) => esc(s).replace(/"/g, "&quot;");
 const CSS = `p { margin: 0; text-indent: 1.2em; }
 p.erster, p.li { text-indent: 0; }
 p.li { margin: 0.2em 0 0.2em 1.2em; text-indent: -1.2em; }
+p.zeile, p.vers { text-indent: 0; }
+p.vers { margin-left: 1.6em; }
+p.ab { margin-top: 1em; }
+p.mitte, p.trenner { text-indent: 0; text-align: center; }
+p.trenner { margin: 1em 0; }
+p.gross { font-size: 1.3em; margin: 0.4em 0; }
+p.titel { font-size: 1.7em; margin: 0.6em 0; }
+blockquote { margin: 0.8em 1.4em; }
+blockquote p { text-indent: 0; }
+blockquote p + p { text-indent: 1.2em; }
 h1 { font-size: 1.6em; margin: 1.2em 0 0.8em; text-align: center; page-break-before: always; }
 h2 { font-size: 1.3em; margin: 1.2em 0 0.6em; }
 h3 { font-size: 1.1em; margin: 1em 0 0.4em; }
 div.bild { text-align: center; margin: 1em 0; text-indent: 0; }
 div.bild img { max-width: 100%; }
 sup { font-size: 0.7em; vertical-align: super; line-height: 0; }
+sub { font-size: 0.7em; vertical-align: sub; line-height: 0; }
+a.fn { text-decoration: none; }
+div.noten { margin-top: 2em; }
+aside.note { margin: 0.4em 0; }
+aside.note p { text-indent: 0; font-size: 0.9em; }
 `;
 
 const CONTAINER = `<?xml version="1.0" encoding="UTF-8"?>
@@ -39,48 +54,92 @@ function uuid() {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-export function buildEpub({ title, author, lang, items, images, cover }) {
-  // Kapitel aufteilen
-  const hasH1 = items.some((it) => it[0] === "para" && it[1].kind === "h" && it[1].level === 1);
-  const splitLevel = hasH1 ? 1 : 2;
-  const chapters = [[]];
-  let size = 0;
+/**
+ * Absätze und Bilder → XHTML. counter.h zählt die Überschriften (Sprungziele des Inhaltsverzeichnisses).
+ * Fußnoten bekommen einen Sprung hin und zurück; am Kindle öffnen sie sich als kleines Fenster.
+ */
+function renderItems(items, counter, notes, onHeading) {
+  const html = [], used = [];
+  let first = true, quote = false, last = "";
+  const link = notes?.size && ((id, label) => {
+    const again = used.includes(id);
+    if (!again) used.push(id);
+    return `<sup><a class="fn" epub:type="noteref" href="#fn${id}"${again ? "" : ` id="fr${id}"`}>${label}</a></sup>`;
+  });
+  const closeQuote = () => { if (quote) { html.push("</blockquote>"); quote = false; } };
   for (const it of items) {
-    const isSplit = it[0] === "para" && it[1].kind === "h" && it[1].level <= splitLevel;
-    if ((isSplit && chapters[chapters.length - 1].length) || size > 120000) { chapters.push([]); size = 0; }
-    chapters[chapters.length - 1].push(it);
-    size += it[0] === "para" ? it[1].text.length : 200;
+    if (it[0] === "break") { closeQuote(); first = true; last = ""; continue; }
+    if (it[0] === "img") {
+      closeQuote();
+      html.push(`<div class="bild"><img src="../images/${it[1]}" alt=""/></div>`);
+      first = true; last = "";
+      continue;
+    }
+    const para = it[1], { kind } = para, content = para.html(link);
+    if (!content) continue;
+    if (kind === "quote" && !quote) { html.push("<blockquote>"); quote = true; }
+    else if (kind !== "quote") closeQuote();
+    if (kind === "h") {
+      counter.h++;
+      html.push(`<h${para.level} id="h${counter.h}">${content}</h${para.level}>`);
+      onHeading?.(para, headingText(para), counter.h);
+      first = true;
+    } else {
+      const cls = { li: "li", sep: "trenner", mid: "mitte", line: para.verse ? "vers" : "zeile" }[kind] || (first && kind === "p" ? "erster" : "");
+      // Strophen und Anschriften: Abstand nur vor der ersten Zeile
+      const more = [cls, para.big === 2 ? "titel" : para.big === 1 ? "gross" : "", (kind === "line" && last !== "line" && last && last !== "h") || para.space || (kind === "p" && last === "line") ? "ab" : ""].filter(Boolean).join(" ");
+      html.push(more ? `<p class="${more}">${content}</p>` : `<p>${content}</p>`);
+      first = kind === "sep" || (kind === "line" && !para.verse);
+    }
+    last = kind;
   }
+  closeQuote();
+  if (used.length) {
+    html.push('<div class="noten"><hr/>', ...used.map((id) => {
+      const { mark, para } = notes.get(id);
+      return `<aside class="note" epub:type="footnote" id="fn${id}"><p><a class="fn" href="#fr${id}">${esc(mark)}</a> ${para.html()}</p></aside>`;
+    }), "</div>");
+  }
+  return html;
+}
 
+/** Überschrift als reiner Text fürs Inhaltsverzeichnis: ohne Fußnotenzeichen, "Kapitel 1" und Titel in einer Zeile. */
+const headingText = (para) => esc(para.runs.filter(([, st, note]) => st[2] !== 1 && !note).map((r) => r[0]).join("").replace(/\s*\n\s*/g, " – ").replace(/([.:!?–—]) – /g, "$1 ").replace(/\s+/g, " ").trim());
+
+/** Kapitel aufteilen: Jedes beginnt auf dem Kindle auf einer neuen Seite. */
+function splitChapters(items) {
+  const isHead = (it, level) => it[0] === "para" && it[1].kind === "h" && it[1].level <= level && !it[1].title;
+  const splitLevel = items.some((it) => isHead(it, 1)) ? 1 : 2;
+  const chapters = [[]];
+  let size = 0;                                                           // Überschriften zählen nicht: Teil- und Kapiteltitel bleiben zusammen
+  for (const it of items) {
+    if (((it[0] === "break" || isHead(it, splitLevel)) && size) || size > 120000) { chapters.push([]); size = 0; }
+    chapters[chapters.length - 1].push(it);
+    size += it[0] === "img" ? 200 : it[0] === "para" && it[1].kind !== "h" ? it[1].text.length : 0;
+  }
+  if (!size && chapters.length > 1) chapters.pop();
+  return chapters;
+}
+
+/** Der Anfang des Buchs für die Vorschau (gleiche Auszeichnung wie im EPUB). */
+export function previewHtml(items, notes, limit = 16000) {
+  let n = 0, end = items.length;
+  for (let i = 0; i < items.length; i++) {
+    n += items[i][0] === "para" ? items[i][1].text.length : items[i][0] === "img" ? 400 : 0;
+    if (n > limit) { end = i + 1; break; }
+  }
+  const counter = { h: 0 }, html = splitChapters(items.slice(0, end)).map((chap) => renderItems(chap, counter, notes).join("\n").replace(/^<\w+/, "$& data-neu=\"\""));
+  return { html: html.join("\n"), complete: end === items.length };
+}
+
+export function buildEpub({ title, author, lang, items, images, notes, cover }) {
+  const chapters = splitChapters(items);
   const toc = [], files = [];
-  let hid = 0;
-  const previewParts = [];
+  const counter = { h: 0 };
   chapters.forEach((chap, ci) => {
     const fname = `kap${String(ci + 1).padStart(4, "0")}.xhtml`;
-    const bodyHtml = [];
-    let first = true;
-    for (const it of chap) {
-      if (it[0] === "img") {
-        bodyHtml.push(`<div class="bild"><img src="../images/${it[1]}" alt=""/></div>`);
-        first = true;
-        continue;
-      }
-      const para = it[1];
-      const content = para.html();
-      if (!content) continue;
-      if (para.kind === "h") {
-        hid++;
-        bodyHtml.push(`<h${para.level} id="h${hid}">${content}</h${para.level}>`);
-        if (para.level <= 2) toc.push([para.level, content.replace(/<[^>]+>/g, ""), `text/${fname}#h${hid}`]);
-        first = true;
-      } else {
-        const cls = para.kind === "li" ? "li" : (first ? "erster" : "");
-        bodyHtml.push(cls ? `<p class="${cls}">${content}</p>` : `<p>${content}</p>`);
-        first = false;
-      }
-    }
-    if (previewParts.join("").length < 12000) previewParts.push(...bodyHtml);
-    files.push([fname, xhtml(lang, title, bodyHtml.join("\n"))]);
+    const html = renderItems(chap, counter, notes, (para, text, id) => { if (para.level <= 2 && !para.title) toc.push([para.level, text, `text/${fname}#h${id}`]); });
+    files.push([fname, xhtml(lang, title, html.join("\n"))]);
   });
   if (!toc.length) toc.push([1, title, `text/${files[0][0]}`]);
 
@@ -170,7 +229,7 @@ ${toc.map(([, text, href], i) => `<navPoint id="n${i + 1}" playOrder="${i + 1}">
     ...images.map((im) => [`OEBPS/images/${im.name}`, im.data]),
   ];
   if (cover) entries.push(["OEBPS/images/cover.jpg", cover]);
-  return { epub: zipStore(entries), chapters: files.length, previewHtml: previewParts.join("\n") };
+  return { epub: zipStore(entries), chapters: files.length };
 }
 
 // ---------------------------------------------------------------- ZIP (unkomprimiert)

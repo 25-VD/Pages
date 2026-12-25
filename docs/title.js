@@ -1,0 +1,59 @@
+// title.js – picks a presentable book title and author from what a PDF offers:
+// its metadata (often "Microsoft Word - final2.docx"), its file name, and the biggest text on page 1.
+
+const FILE_LIKE = /\.(pdf|epub|docx?|odt|rtf|pages|indd|qxd|qxp|tex|dvi|ps|pptx?|xlsx?|html?|txt|exe|cdr|ai|fm|wpd|key)\s*$/i;
+const SITE_IN_BRACKETS = /[([{][^)\]}]*\b[\w-]+\.(?:org|com|net|io|info|me|cc|to|de|ro|eu|co\.uk)\b[^)\]}]*[)\]}]/gi;
+
+/** True for titles nobody would put on a cover. */
+export function isJunk(s) {
+  const t = (s || "").trim();
+  if (t.length < 2) return true;
+  if (!/\p{L}{2}/u.test(t)) return true;                                       // only digits/symbols
+  if (/^(untitled|unbenannt|ohne titel|sans titre|document|dokument|scan|image|img|file|print|pdf|none|null|title|titel|book|buch)[\s_\-.\d()]*$/i.test(t)) return true;
+  if (/^(microsoft (word|powerpoint|excel)|powerpoint[- ](presentation|präsentation)|präsentation|slide|folie)\b[\s\d]*(-.*)?$/i.test(t)) return true;
+  if (/^(pii|doi|isbn|issn|arxiv)\b\s*[:\d]/i.test(t)) return true;                 // catalogue numbers
+  if (FILE_LIKE.test(t)) return true;
+  if (!/\s/.test(t) && /\d/.test(t) && /^[\w\-.]{12,}$/.test(t) && !/[a-z]{5}/i.test(t)) return true;   // ids, hashes
+  return false;
+}
+
+/** "Rousseau_Social Contract (1).pdf" → "Rousseau – Social Contract" */
+export function titleFromFileName(name) {
+  let s = (name || "").normalize("NFC");
+  while (FILE_LIKE.test(s)) s = s.replace(FILE_LIKE, "");
+  s = s.replace(SITE_IN_BRACKETS, " ")
+    .replace(/\s*\((?:\d{1,2}|copy|kopie)\)\s*$/i, "")
+    .replace(/[\s_-]+(?:copy|kopie|compressed|komprimiert|ocr|final|scan)\s*$/i, "");
+  if (!/\s/.test(s)) {
+    s = s.replace(/_+/g, " ");                                                  // words_joined_like_this
+    if (!/\s/.test(s) && (s.match(/-/g) || []).length >= 2) s = s.replace(/-+/g, " ");
+    if (!/\s/.test(s) && (s.match(/\./g) || []).length >= 2) s = s.replace(/\.+/g, " ");
+  } else {
+    s = s.replace(/\s*_\s+|\s+_\s*/g, " – ").replace(/_/g, " – ");             // Author_Title of the book
+  }
+  s = s.replace(/\s+/g, " ").replace(/^[\s\-–—.,]+|[\s\-–—.,]+$/g, "");
+  return s ? s[0].toUpperCase() + s.slice(1) : "";
+}
+
+/** Order: real metadata title, then a meaningful file name, then the biggest text on page 1.
+    A one-word or all-lowercase file name ("tracemonkey", "typ_paper") says less than a longer title printed on the first page. */
+export function pickTitle({ metaTitle = "", fileName = "", guess = "" }) {
+  const tidy = (t) => t.replace(/\s+/g, " ").replace(/[\s*∗†‡§¶]+$/, "").trim();        // a footnote mark isn't part of the title
+  if (!isJunk(metaTitle)) return tidy(metaTitle);
+  const fromFile = titleFromFileName(fileName), printed = isJunk(guess) ? "" : tidy(guess);
+  const words = (t) => t.split(/\s+/).length, same = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  if (printed && same(printed) === same(fromFile)) return printed === printed.toUpperCase() ? fromFile : printed;
+  const plain = !/\s/.test(fileName) && fileName === fileName.toLowerCase();
+  const vague = isJunk(fromFile) || (words(fromFile) === 1 || plain) && words(printed) > words(fromFile);
+  if (!vague) return fromFile;
+  if (printed) return printed;
+  return fromFile || "Untitled book";
+}
+
+export function pickAuthor(author = "") {
+  const a = author.replace(/\s+/g, " ").trim();
+  if (!a || a.length > 120 || !/\p{L}{2}/u.test(a)) return "";
+  if (/^(admin(istrator)?|user|benutzer|owner|unknown|unbekannt|anonymous|author|autor|pc|microsoft( office)? user|office-?\d*|default|root|scanner|none|null|windows|hp|dell|lenovo|acer|asus)\b\s*\d*$/i.test(a)) return "";
+  if (/0x[\da-f]+|[A-Z]+:[A-Z]+:|[@\\/<>{}]/i.test(a) || (!/\s/.test(a) && (a === a.toLowerCase() || /\d/.test(a)))) return "";     // account names and program leftovers
+  return a;
+}

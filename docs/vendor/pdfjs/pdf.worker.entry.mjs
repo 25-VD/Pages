@@ -1,3 +1,3 @@
 // Worker entry: install polyfills first, then start the real pdf.js worker.
-import "./polyfills.mjs";
+import "./polyfills.mjs?v=7";
 import "./pdf.worker.min.mjs";

@@ -3,148 +3,203 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>PDF → Kindle</title>
-  <meta name="description" content="Send PDFs and EPUBs to your Kindle from your phone. PDFs become real Kindle books with adjustable font size. Everything happens on your device.">
-  <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#15171c" media="(prefers-color-scheme: dark)">
+  <title>PDF to Kindle</title>
+  <meta name="description" content="Turn a PDF into a real Kindle book: text that fits the screen, in the size and font you like. Free, no account, and your file never leaves your device.">
+  <meta name="theme-color" content="#ffd84f" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1810" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="PDF → Kindle">
+  <meta name="apple-mobile-web-app-title" content="PDF to Kindle">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="PDF to Kindle">
+  <meta property="og:description" content="Turn a PDF into a real Kindle book. Text that fits the screen, in the size you like.">
+  <meta property="og:url" content="https://25-vd.github.io/Pages/">
+  <meta property="og:image" content="https://25-vd.github.io/Pages/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A sheet of paper sliding into an e-reader">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="icon" href="icons/favicon-48.png" type="image/png" sizes="48x48">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css">
-  <script type="module" src="app.js"></script>
+  <link rel="preload" href="fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=7">
+  <script type="module" src="app.js?v=7"></script>
   <script>
-    // Läuft noch alter Programmcode aus dem Offline-Speicher? Dann Speicher leeren und einmal neu laden.
+    // Did an old or incomplete copy of the program start? Then fetch every part again, once.
     window.addEventListener("load", function () {
-      var WANT = "6", KEY = "reloaded-for-" + WANT;
+      var WANT = "7", KEY = "fetched-again-for-" + WANT, tried = "1";
       if (window.__appVersion === WANT) return;
-      try { if (sessionStorage.getItem(KEY)) return; sessionStorage.setItem(KEY, "1"); } catch (e) { return; }
-      var clear = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : Promise.resolve();
-      var upd = navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.update(); })); }) : Promise.resolve();
-      Promise.all([clear, upd]).catch(function () {}).then(function () { location.reload(); });
+      try { tried = sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, "1"); } catch (e) { /* private mode */ }
+      if (tried) {
+        document.querySelector(".lead").textContent = "This page needs a newer browser. Please update yours. On an iPhone or iPad, update iOS.";
+        return;
+      }
+      var jobs = performance.getEntriesByType("resource").map(function (r) { return r.name; })
+        .filter(function (u) { return u.indexOf(location.origin + "/") === 0; })
+        .map(function (u) { return fetch(u, { cache: "reload" }); });
+      if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+      if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.update(); })); }));
+      Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
     });
   </script>
 </head>
-<body>
-  <main class="wrap">
-    <header class="top">
-      <img class="logo" src="icons/icon-192.png" alt="" width="44" height="44">
-      <div>
-        <h1>PDF → Kindle</h1>
-        <p class="sub">Send PDFs and EPUBs to your Kindle. PDFs become real Kindle books where you can change font size and typeface.</p>
-      </div>
-    </header>
+<body data-state="idle">
 
-    <!-- 1. Pick -->
-    <section id="step-pick" class="card">
-      <label class="btn btn-primary btn-big" for="file">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 2v6h6M12 18v-6M9 15l3-3 3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        Choose PDF or EPUB
-      </label>
-      <input id="file" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub" hidden>
-      <p class="hint">Books from Apple Books are in the <b>Files</b> app under <b>iCloud Drive → Books</b> (if iCloud sync is on for Books). Or in Books: open the book → Share → <i>Save to Files</i>.</p>
+<header class="bar">
+  <a class="mark" href="./">PDF to Kindle</a>
+  <button class="pill" id="kindle-open" type="button">Get my Kindle email</button>
+</header>
+
+<main class="stage" id="stage">
+  <input class="vh" id="file" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub" multiple aria-label="Choose a PDF or EPUB">
+
+  <div class="words">
+    <section class="pane" data-pane="idle">
+      <h1>Turn a PDF into a real Kindle book</h1>
+      <p class="lead">No more pinching and zooming. The text fits the screen, in the size and font you like. Your file never leaves this device.</p>
+      <label class="btn primary cta" for="file">Choose a PDF</label>
+      <p class="hint after"><span class="mouse">Or drop it anywhere on this page. </span>EPUBs work too.</p>
     </section>
 
-    <!-- 2. Working -->
-    <section id="step-work" class="card" hidden>
-      <p class="file-name" id="work-name"></p>
-      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="bar"><div id="bar-fill"></div></div>
-      <p class="hint" id="work-text">Opening …</p>
+    <section class="pane" data-pane="work" hidden>
+      <h1 id="work-title" tabindex="-1">Making your book</h1>
+      <p class="lead" id="work-text">Opening the file</p>
+      <button class="btn cta" id="cancel" type="button">Cancel</button>
     </section>
 
-    <!-- 3. Result -->
-    <section id="step-done" class="card" hidden>
-      <div class="result-head">
-        <img id="cover" class="cover" alt="" hidden>
-        <div>
-          <p class="ok" id="done-title">✓ Converted</p>
-          <p class="book-title" id="book-title" hidden></p>
-          <p class="stats" id="stats"></p>
-        </div>
+    <section class="pane" data-pane="done" hidden>
+      <div class="names">
+        <label class="vh" for="title">Title</label>
+        <textarea id="title" rows="1" spellcheck="false" autocomplete="off" enterkeyhint="done"></textarea>
+        <label class="vh" for="author">Author</label>
+        <input id="author" type="text" placeholder="Add the author" spellcheck="false" autocomplete="off" enterkeyhint="done">
+        <button class="pen" id="edit" type="button" aria-label="Edit title and author"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20l1-4.6L16.4 4a1.9 1.9 0 0 1 2.7 0l.9.9a1.9 1.9 0 0 1 0 2.7L8.6 19 4 20zM14.4 6l3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/></svg></button>
       </div>
-
+      <p class="facts" id="facts"></p>
+      <div class="actions">
+        <button class="btn primary" id="send" type="button">Send to my Kindle</button>
+        <button class="btn" id="download" type="button">Download</button>
+      </div>
+      <p class="hint" id="send-hint"></p>
       <p class="note" id="note" hidden></p>
+      <button class="link again" id="again" type="button">Make another book</button>
+    </section>
 
-      <div id="meta-fields">
-        <label class="field"><span>Title</span><input id="title" type="text" autocomplete="off"></label>
-        <label class="field"><span>Author</span><input id="author" type="text" autocomplete="off"></label>
+    <section class="pane" data-pane="error" hidden>
+      <h1 id="err-title" tabindex="-1"></h1>
+      <p class="lead" id="err-text"></p>
+      <div class="actions">
+        <label class="btn primary" for="file" id="err-choose">Choose another file</label>
+        <button class="btn" id="send-original" type="button" hidden>Send the PDF as it is</button>
       </div>
+    </section>
+  </div>
 
-      <button class="btn btn-primary btn-big" id="share" type="button">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span id="share-label">Send to Kindle</span>
-      </button>
-      <div class="send-help" id="help-share">
-        <p>In the share sheet, choose <b>Mail</b> and send it to your Kindle address.</p>
-        <div class="addr" id="addr-row" hidden>
-          <code id="addr-show"></code>
-          <button class="btn btn-small" id="copy" type="button">Copy</button>
+  <div class="scene" id="scene">
+    <div class="things">
+      <div class="paper" id="paper" aria-hidden="true"><div class="print" id="print"></div><span class="tag">PDF</span><img id="paper-img" alt="" hidden></div>
+      <div class="book" id="book" hidden>
+        <button id="cover-next" type="button"><img id="cover" alt=""></button>
+      </div>
+      <div class="device">
+        <div class="screen" id="screen">
+          <label class="page intro" for="file" id="intro">
+            <b class="ch">Chapter one</b>
+            <span class="tx">Once upon a time there was a PDF. Its letters were tiny, its pages were stubborn, and reading it meant pinching, zooming and giving up. Then somebody dropped it here.</span>
+          </label>
+          <div class="page riffle" id="riffle" aria-hidden="true"></div>
+          <div class="page view" id="view" lang="en"></div>
+          <img class="page still" id="still" alt="" hidden>
+          <p class="page drop" aria-hidden="true">Let go, I’ll take it from here.</p>
+          <button class="zone prev" id="prev" type="button" aria-label="Previous page"></button>
+          <button class="zone next" id="next" type="button" aria-label="Next page"></button>
+          <div class="foot" id="foot">
+            <div class="line" id="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+            <span id="foot-l">Page 1</span><span id="foot-r">0%</span>
+          </div>
         </div>
       </div>
-      <div class="send-help" id="help-desktop" hidden>
-        <p><b>This browser can't hand files to Mail directly.</b> The button saves the book to your Downloads folder. Then send it one of these ways:</p>
-        <ol class="help-steps">
-          <li><b>Easiest:</b> open <a id="stk-link" href="https://www.amazon.com/sendtokindle" target="_blank" rel="noopener">Amazon “Send to Kindle”</a>, sign in, and drag the downloaded file onto the page.</li>
-          <li><b>By email:</b> <a id="mail-link" href="mailto:">write an email to your Kindle address</a> and attach the downloaded file.</li>
-        </ol>
+    </div>
+    <div class="under">
+      <div class="tools" id="tools" hidden>
+        <button type="button" id="smaller" aria-label="Smaller text"><span style="font-size:.8em">A</span></button>
+        <button type="button" id="bigger" aria-label="Larger text"><span style="font-size:1.25em">A</span></button>
+        <button type="button" id="face" aria-label="Serif typeface. Change it">Serif</button>
       </div>
+      <div class="tools swap" id="swap" hidden><button type="button" id="cover-btn">New cover</button></div>
+    </div>
+  </div>
+</main>
 
-      <div class="row">
-        <button class="btn" id="download" type="button">Save file</button>
-        <button class="btn" id="toggle-preview" type="button" aria-expanded="false">Preview</button>
-      </div>
+<section class="help" id="help" aria-labelledby="help-title">
+  <h2 id="help-title">Good to know</h2>
+  <div class="qa">
+    <details>
+      <summary>Where are my PDFs from Apple Books?</summary>
+      <p>In the Files app under <b>iCloud Drive → Books</b>, if iCloud is on for Books. Or open the PDF in Books, tap Share, then <b>Save to Files</b>.</p>
+    </details>
+    <details>
+      <summary>Which PDFs work well?</summary>
+      <p>Novels, non-fiction, papers and reports. Sheet music, forms, comics and pages full of tables or formulas are better left as PDF. Scans are photos of pages, so there is no text in them that could reflow.</p>
+    </details>
+    <details id="missing">
+      <summary>My book didn’t arrive</summary>
+      <p>It can take a few minutes, and the Kindle has to be on Wi-Fi.</p>
+      <p>Sent by email? Amazon only accepts mail from addresses you approved. Check the <a class="amazon-prefs" target="_blank" rel="noopener">list on Amazon</a> under <b class="lbl-section">Personal Document Settings</b>.</p>
+      <p>Is the file over 20 MB? Mail apps like to turn those into download links, which Amazon ignores. Use Amazon’s <a class="amazon-upload" target="_blank" rel="noopener">Send to Kindle page</a> instead.</p>
+    </details>
+    <details>
+      <summary>What happens to my file?</summary>
+      <p>It stays where it is. The book is made right here in your browser, nothing is uploaded, and it even works offline. Your Kindle email is saved in this browser only.</p>
+    </details>
+    <details>
+      <summary>Can I keep this as an app?</summary>
+      <p>On iPhone and iPad: tap Share, then <b>Add to Home Screen</b>. In Safari on a Mac: File, then <b>Add to Dock</b>. In Chrome: the install icon in the address bar.</p>
+    </details>
+  </div>
+  <footer>
+    <p>Not affiliated with Amazon. Kindle is a trademark of Amazon.</p>
+    <p><a href="https://github.com/25-VD/Pages">Source code</a> · Reads PDFs with <a href="https://mozilla.github.io/pdf.js/">pdf.js</a> · Set in <a href="https://fonts.google.com/specimen/Literata">Literata</a></p>
+  </footer>
+</section>
 
-      <div id="preview-wrap" hidden>
-        <div class="preview-bar">
-          <span>How the text flows on a Kindle:</span>
-          <span class="sizes">
-            <button class="btn btn-small" id="smaller" type="button" aria-label="Smaller text">A−</button>
-            <button class="btn btn-small" id="bigger" type="button" aria-label="Larger text">A+</button>
-          </span>
-        </div>
-        <article id="preview" class="reader"></article>
-      </div>
+<dialog id="kindle-dialog" aria-labelledby="kd-title">
+  <form method="dialog" id="kindle-form" novalidate>
+    <button class="x" type="button" data-close aria-label="Close"></button>
+    <h2 id="kd-title" tabindex="-1">Get your Kindle email</h2>
+    <p class="new">Every Kindle has its own address. Whatever you email there lands on the device.</p>
+    <p class="old">Your books go here. Amazon only takes mail from senders on your <a class="amazon-prefs" target="_blank" rel="noopener">approved list</a>.</p>
+    <ol class="steps">
+      <li>
+        <a class="btn primary amazon-prefs" id="amazon-go" target="_blank" rel="noopener">Sign in at Amazon</a>
+        <small>Opens Kindle settings on <select id="store" aria-label="Your Amazon store"></select> <span>We never see your password.</span></small>
+      </li>
+      <li>
+        <p>There, open <b class="lbl-section">Personal Document Settings</b>.</p>
+        <p>Copy the address that ends in <mark>@kindle.com</mark></p>
+        <p>Add your own email to <b class="lbl-approved">Approved Personal Document E-mail List</b>. Amazon only takes mail from there.</p>
+      </li>
+      <li>
+        <label for="kindle"><span class="new">Paste your Kindle email</span><span class="old">Address</span></label>
+        <span class="field"><input id="kindle" type="email" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="anna_x7@kindle.com" aria-describedby="kindle-err"><button type="button" id="paste">Paste</button></span>
+        <small class="bad" id="kindle-err" role="alert"></small>
+      </li>
+    </ol>
+    <button class="btn" id="kindle-save" type="submit">Save</button>
+    <button class="link" id="kindle-link" type="button" hidden>Copy a link that fills this in on my other devices</button>
+  </form>
+</dialog>
 
-      <button class="btn btn-ghost" id="again" type="button">Choose another file</button>
-    </section>
+<dialog id="send-dialog" aria-labelledby="sd-title">
+  <button class="x" type="button" data-close aria-label="Close"></button>
+  <h2 id="sd-title" tabindex="-1">One last step</h2>
+  <p>Your book is in your downloads: <b id="sd-file"></b></p>
+  <div class="ways" id="ways"></div>
+</dialog>
 
-    <!-- Error -->
-    <section id="step-error" class="card" hidden>
-      <p class="err" id="err-title"></p>
-      <p class="hint" id="err-text"></p>
-      <button class="btn btn-primary" id="share-original" type="button" hidden>Send original PDF</button>
-      <button class="btn btn-ghost" id="again2" type="button">Choose another file</button>
-    </section>
-
-    <!-- Settings & help -->
-    <section class="card quiet">
-      <label class="field">
-        <span>Your Kindle address <small>(only for copying, stays on this device)</small></span>
-        <input id="kindle" type="email" inputmode="email" autocomplete="off" placeholder="name_123@kindle.com">
-      </label>
-      <details>
-        <summary>One-time setup</summary>
-        <ol class="steps">
-          <li><b>Find your Kindle address:</b> amazon.com (or your local Amazon) → Account → <i>Content &amp; Devices</i> → <i>Preferences</i> → <i>Personal Document Settings</i>.</li>
-          <li><b>Approve your sender:</b> On the same page, add the email address you send mail from on your phone to the <i>Approved Personal Document E-mail List</i>. Otherwise Amazon ignores the mail.</li>
-          <li><b>Install as an app:</b> In Safari, tap Share → <i>Add to Home Screen</i>. It then also works offline.</li>
-          <li><b>Same address on all devices:</b> open this page once with <code>#kindle=</code> and your address at the end, e.g. <code>…/Pages/#kindle=name_123@kindle.com</code>. The address is filled in and saved on that device.</li>
-        </ol>
-      </details>
-      <details>
-        <summary>What happens to my file?</summary>
-        <p><b>PDFs</b> are converted into an EPUB with flowing text: headers, footers and page numbers are removed, lines are joined back into paragraphs (also across page breaks), hyphenation is undone, chapters are detected and a table of contents is built. Bold, italics, footnote marks and images are kept.</p>
-        <p>Works well for novels, non-fiction and reports. Less so for sheet music, forms, comics or lots of tables and formulas – send those as PDF. Scanned PDFs (images only) can't be converted.</p>
-        <p><b>EPUBs</b> are sent as they are – Amazon turns them into Kindle books. The app only checks for copy protection and fixes the file structure if needed. Books bought in the Apple Book Store are copy-protected and can't be sent.</p>
-      </details>
-    </section>
-
-    <footer class="foot">
-      <p>🔒 Your file never leaves your device – everything runs in the browser.</p>
-      <p>Uses <a href="https://mozilla.github.io/pdf.js/" rel="noopener">pdf.js</a> by Mozilla.</p>
-    </footer>
-  </main>
+<p id="toast" role="status" aria-live="polite"></p>
 </body>
 </html>

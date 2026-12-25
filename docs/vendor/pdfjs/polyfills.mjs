@@ -39,3 +39,20 @@ if (typeof Promise.withResolvers !== "function") {
     writable: true, configurable: true,
   });
 }
+
+// ArrayBuffer.transfer (Safari < 17.4) – the worker packs font data with it; without it a page never finishes drawing.
+if (typeof ArrayBuffer.prototype.transferToFixedLength !== "function") {
+  const transfer = function (length = this.byteLength) {
+    const out = new ArrayBuffer(length);
+    new Uint8Array(out).set(new Uint8Array(this, 0, Math.min(length, this.byteLength)));
+    return out;
+  };
+  for (const name of ["transfer", "transferToFixedLength"]) Object.defineProperty(ArrayBuffer.prototype, name, { value: transfer, writable: true, configurable: true });
+}
+
+// Response.bytes() and Blob.bytes() (Safari < 18) – used to load fonts, character maps and image decoders.
+for (const Type of [globalThis.Response, globalThis.Blob]) {
+  if (Type && typeof Type.prototype.bytes !== "function") {
+    Object.defineProperty(Type.prototype, "bytes", { async value() { return new Uint8Array(await this.arrayBuffer()); }, writable: true, configurable: true });
+  }
+}

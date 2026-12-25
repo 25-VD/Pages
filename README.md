@@ -16,10 +16,10 @@ Diese werden vorher automatisch in fließenden Text umgewandelt (siehe unten).
 ## Einmalig einrichten (5 Minuten)
 
 1. **Kindle-Adresse herausfinden:** amazon.de → *Konten und Listen* → *Inhalte und Geräte*
-   → *Einstellungen* → *Einstellungen für persönliche Dokumente*. Dort steht pro Gerät eine
+   → *Einstellungen* → *Persönliche Dokumente-Einstellungen*. Dort steht pro Gerät eine
    Adresse wie `deinname_123@kindle.com`.
-2. **Absender freigeben:** Trag auf derselben Seite unter *Liste genehmigter E-Mail-Adressen
-   für persönliche Dokumente* die E-Mail-Adresse ein, mit der du in Apple Mail sendest.
+2. **Absender freigeben:** Trag auf derselben Seite unter *E-Mail-Liste für genehmigte persönliche
+   Dokumente* die E-Mail-Adresse ein, mit der du in Apple Mail sendest.
    **Ohne diesen Schritt kommt nichts an.**
 3. Den Ordner `books2kindle` z. B. in deinen *Programme*- oder *Dokumente*-Ordner legen.
 4. **`Books2Kindle.command` doppelklicken.**
@@ -36,34 +36,41 @@ Diese werden vorher automatisch in fließenden Text umgewandelt (siehe unten).
      Datenschutz & Sicherheit → Festplattenvollzugriff → Terminal* einschalten.
    * *„Terminal möchte Mail steuern“*: das ist der Versand über Apple Mail.
 
-## Web-App fürs Handy (iPhone, iPad, Android)
+## Web-App (Handy, Tablet und Computer)
 
 **https://25-vd.github.io/Pages/** · Oberfläche auf Englisch · Quellcode in `docs/`
 
-Schickt **PDFs und EPUBs** vom Handy an den Kindle. Alles läuft im Browser, die Datei wird
-nirgends hochgeladen.
+Zum Weitergeben an Freunde: Link öffnen, PDF auswählen, fertiges Buch herunterladen oder an den
+Kindle schicken. Kein Konto, keine Installation. Alles läuft im Browser, die Datei wird nirgends
+hochgeladen.
 
-* **PDF:** wird nach denselben Regeln wie die Mac-Version in ein EPUB mit fließendem Text
-  umgewandelt, damit am Kindle Schriftgröße und Schriftart einstellbar sind. Mit *Preview* siehst
-  du vorher, wie der Text umbricht. Titel und Autor lassen sich vor dem Senden ändern.
-* **EPUB:** wird unverändert gesendet. Amazon macht daraus ein Kindle-Buch. Die App prüft vorher
-  auf Kopierschutz (Apple-Book-Store-Käufe und Adobe-DRM gehen nicht) und repariert bei Bedarf die
-  Dateistruktur. EPUBs mit festem Seitenlayout (Bilderbücher, Comics) werden markiert, weil dort
-  die Schrift am Kindle nicht einstellbar ist.
+1. **Choose a PDF** (oder die Datei auf die Seite ziehen). Bücher aus Apple Books liegen am iPhone in
+   der Dateien-App unter *iCloud Drive → Books*, wenn die iCloud-Synchronisierung für Books an ist.
+2. Das Buch erscheint auf dem gezeichneten Reader. Dort lässt sich blättern und die Schrift ändern,
+   wie später am Kindle. Titel, Autor und Cover sind änderbar.
+3. **Download** speichert das EPUB. **Send to my Kindle** bringt es auf den Kindle:
+   * iPhone, iPad und Safari am Mac: Das Teilen-Menü öffnet sich. *Kindle* wählen (wenn die App
+     installiert ist) oder *Mail*. Die Kindle-Adresse ist dann schon kopiert.
+   * Andere Browser können keine EPUBs weitergeben. Dort wird das Buch heruntergeladen, und die Seite
+     zeigt den Weg zu Amazons Upload-Seite oder eine fertig adressierte E-Mail.
+4. **Get my Kindle email** führt zu den Kindle-Einstellungen bei Amazon. Nach dem Anmelden steht die
+   Adresse unter *Persönliche Dokumente-Einstellungen*. Sie wird nur im eigenen Browser gespeichert.
 
-So geht's:
+Was mit einer PDF passiert: Kopfzeilen und Seitenzahlen verschwinden, Absätze, Kapitel und Listen
+werden erkannt (auch bei zwei Spalten), Fußnoten werden verlinkt, Bilder, Diagramme und Tabellen
+ausgeschnitten. EPUBs gehen unverändert durch, bei Bedarf wird ihre Dateistruktur repariert.
+Bücher mit Kopierschutz und gescannte PDFs erkennt die Seite und sagt es.
 
-1. Seite in Safari öffnen → Teilen → **Zum Home-Bildschirm**. Danach verhält sie sich wie eine App und läuft auch offline.
-2. Einmal unten die Kindle-Adresse eintragen. Sie bleibt nur auf dem Gerät.
-3. **Choose PDF or EPUB**: Bücher aus Apple Books liegen in der Dateien-App unter *iCloud Drive → Books*
-   (wenn die iCloud-Synchronisierung für Books an ist).
-4. **Send to Kindle** → *Mail* → an die Kindle-Adresse schicken.
-5. Dateien über 20 MB verschickt iCloud Mail als „Mail Drop“-Link, und den nimmt Amazon nicht an.
-   Solche Dateien mit *Save file* sichern und auf amazon.de/sendtokindle hochladen (bis 200 MB).
+Als App: am iPhone *Teilen → Zum Home-Bildschirm*. Danach funktioniert sie auch offline.
 
 GitHub Pages: *Settings → Pages → Deploy from a branch → `main` / `/docs`* (Repository muss öffentlich sein).
-Technik: pdf.js 6.4.299 von Mozilla (Apache-2.0) unter `docs/vendor/pdfjs/`, sonst keine
-fremden Bibliotheken und keine Server-Aufrufe.
+Technik: pdf.js 6.4.299 von Mozilla (Apache-2.0) unter `docs/vendor/pdfjs/`, Schrift Literata (OFL)
+unter `docs/fonts/`, sonst keine fremden Bibliotheken und keine Server-Aufrufe. Nach Änderungen in
+`docs/` die Versionsnummer erhöhen, sonst zeigen Browser noch alte Teile:
+
+```bash
+./web-version.sh 8
+```
 
 ## Installation von GitHub (auf jedem Mac)
 
