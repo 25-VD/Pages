@@ -25,20 +25,20 @@
   <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=8">
-  <link rel="modulepreload" href="converter.js?v=8">
-  <link rel="modulepreload" href="layout.js?v=8">
-  <link rel="modulepreload" href="epub.js?v=8">
-  <link rel="modulepreload" href="epubin.js?v=8">
-  <link rel="modulepreload" href="reader.js?v=8">
-  <link rel="modulepreload" href="cover.js?v=8">
-  <link rel="modulepreload" href="title.js?v=8">
-  <link rel="modulepreload" href="amazon.js?v=8">
-  <script type="module" src="app.js?v=8"></script>
+  <link rel="stylesheet" href="styles.css?v=9">
+  <link rel="modulepreload" href="converter.js?v=9">
+  <link rel="modulepreload" href="layout.js?v=9">
+  <link rel="modulepreload" href="epub.js?v=9">
+  <link rel="modulepreload" href="epubin.js?v=9">
+  <link rel="modulepreload" href="reader.js?v=9">
+  <link rel="modulepreload" href="cover.js?v=9">
+  <link rel="modulepreload" href="title.js?v=9">
+  <link rel="modulepreload" href="amazon.js?v=9">
+  <script type="module" src="app.js?v=9"></script>
   <script>
     // Did an old or incomplete copy of the program start? Then fetch every part again, once.
     window.addEventListener("load", function () {
-      var WANT = "8", KEY = "fetched-again-for-" + WANT, tried = "1";
+      var WANT = "9", KEY = "fetched-again-for-" + WANT, tried = "1";
       if (window.__appVersion === WANT) return;
       try { tried = sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, "1"); } catch (e) { /* private mode */ }
       if (tried) {

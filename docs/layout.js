@@ -6,14 +6,18 @@
 
 const SENTENCE_END = /[.!?:…]["“”»«'’)\]]*$/;
 const PAGE_NUMBER = /^[\s\-–—|•·]*(?:seite\s+|page\s+|pagina\s+|s\.\s*|p\.\s*)?(\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:\/|von|of)\s*\d{1,4})?[\s\-–—|•·]*$/i;
-const BULLET = /^\s*(?:[•●▪■◦‣∙*]\s|-\s|\(?\d{1,3}[.)]\s|\(?[a-z][.)]\s)/;
-const MARK = /^\s*[•●▪■◦‣∙]\s/;                               // gedruckter Punkt: immer ein eigener Eintrag, nie eine Überschrift
+const BULLET = /^\s*(?:[•●▪■◦‣∙♦*]\s|-\s|\(?\d{1,3}[.)]\s|\(?[a-z][.)]\s)/;
+const MARK = /^\s*[•●▪■◦‣∙♦]\s/;                               // gedruckter Punkt: immer ein eigener Eintrag, nie eine Überschrift
 const DASH = /^\s*[–—]\s/;                                    // Gedankenstrich am Zeilenanfang: Dialog oder Liste
 const SEPARATOR = /^(?:[*•·~+◆◇❖✦✻]\s*){3,12}$|^[⁂❦❧*#~◆◇❖✦✻]$|^[-–—_~]{3,}$|^[-–—~]\s*[*•◆❖✦o]\s*[-–—~]$/;
 const CAPTION = /^(?:fig(?:ure|ura|\.)?|abb(?:ildung|\.)|tab(?:le|elle|elul|leau|la|\.)|chart|diagramm?|grafik|karte|listing|algorithm(?:us)?|schema|foto|photo)\s*\d+/i;     // Bildunterschrift
+const LABEL = new RegExp(CAPTION.source + "(?:[.–-]\\d+)*[a-z]?(?:[.:]|\\s*[–—|])\\s", "i");      // "Abb. 3: …", "Figure 9. …", nicht "Abbildung 3 zeigt …"
 const MARGIN = 0.085;
 // "Tag 3", "Week 3", "Lektion 3": counts days or lessons, not pages
 const STEP = /^(?:tag|day|woche|week|monat|month|lektion|lesson|lecture|einheit|unit|modul|module|übung|exercise|schritt|step|brief|letter|rezept|recipe|kapitel|chapter|teil|part|jour|semaine|leçon|chapitre|partie|día|semana|lección|capítulo|parte|giorno|settimana|lezione|capitolo|ziua|săptămâna|lecția|capitolul|partea)\s+(\d{1,3})(?!\d)/iu;
+const MONTH = "(?:januar|jänner|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember|january|february|march|may|june|july|october|december|janvier|février|mars|avril|juin|juillet|août|septembre|octobre|novembre|décembre|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|gennaio|febbraio|aprile|maggio|giugno|luglio|settembre|ottobre|dicembre|ianuarie|februarie|martie|aprilie|iunie|iulie|septembrie|octombrie|noiembrie|decembrie)";
+const DAY = new RegExp(`^(?:(\\d{1,2})(?:\\.|st|nd|rd|th|er|º)?\\s+(?:de\\s+)?${MONTH}|${MONTH}\\s+(\\d{1,2})(?:\\.|st|nd|rd|th)?)(?!\\p{L})`, "iu");      // "1. Januar", "January 1": Tageslesungen
+const step = (t) => { const m = STEP.exec(t) || DAY.exec(t); return m ? +(m[1] || m[2]) : NaN; };
 
 const CHAPTER = new RegExp("^(?:" + [
   // Wort + Nummer: "Chapter 3", "Kapitel IV", "Part One", "Capitolul 2"
@@ -308,7 +312,7 @@ function leading(pages, body) {
 }
 
 /** Trennt das Dokument Silben mit "-"? Wenn nicht (Word ohne Silbentrennung), sind alle Striche am Zeilenende echte Bindestriche – dann gibt es davon mitten in den Zeilen viel mehr. */
-function hyphenates(lines, words) {
+export function hyphenates(lines, words) {
   let long = 0, ends = 0, known = 0, curved = 0, inner = 0;
   lines.forEach((l, i) => {
     if (l.text.length > 30) long++;
@@ -323,12 +327,12 @@ function hyphenates(lines, words) {
 }
 
 /** Alle Wörter des Dokuments, wie sie mitten in Zeilen stehen (also sicher ohne Trennung). */
-function vocabulary(pages) {
+export function vocabulary(pages) {
   const words = new Set();
   for (const p of pages) {
     let broken = false;
     for (const l of p.lines) {
-      if (l.out || l.spaced) continue;
+      if (l.out || l.spaced || l.text.length < 3) continue;                    // ein einzelner Anfangsbuchstabe ist kein Wort
       const t = l.text.toLowerCase(), found = t.match(/[\p{L}\p{N}]+(?:[-\u2010][\p{L}\p{N}]+)*/gu) || [], hyphen = /[-\u2010\u00ad]$/.test(t);
       found.forEach((w, i) => { if ((i === 0 && broken) || (i === found.length - 1 && hyphen)) return; const parts = w.split(/[-\u2010]/); words.add(parts.join("-")); parts.forEach((x, k) => { if (k) words.add(`${parts[k - 1]}-${x}`); }); });
       broken = hyphen;
@@ -412,17 +416,24 @@ function markFurniture(pages, body, D) {
           c.numbers = pageNumbers(c.row.text).map((v) => v - c.p.no);
           c.numbers.forEach((o) => add(offsets, o));
         }
-        const [off, m] = [...offsets].sort((a, b) => b[1] - a[1])[0] || [0, 0];
         const need = n <= 6 ? 2 : 3;
+        // Fehlende Leerseiten oder eingeschobene Tafeln verschieben die Zählung mitten im Buch: jeder Abschnitt darf seinen eigenen Versatz haben
+        const steady = (o) => { const P = group.filter((c) => c.numbers.includes(o)).map((c) => c.p.no), a = Math.min(...P), z = Math.max(...P); return P.length >= need && P.length >= 0.5 * group.filter((c) => c.p.no >= a && c.p.no <= z).length; };
+        // Überschriften ("5. März", "Psalm 5") zählen höchstens eine Nummer je Seite: Springt die Zählung nach vorn, fehlen leere Seiten. Bleibt sie zurück, muss die Zeile klein und die einzige Seitenzahl sein
+        const mid = (o) => { const P = group.filter((c) => c.numbers.includes(o)).map((c) => c.p.no).sort((a, b) => a - b); return P[P.length >> 1]; }, ahead = (o, m) => (o - m) * (mid(o) - mid(m)) > 0;
+        const only = (c) => c.row.size < 0.98 * body && !c.p.lines.some((l) => !c.row.lines.includes(l) && PAGE_NUMBER.test(l.text) && (l.base < 0.15 * c.p.h || l.base > 0.85 * c.p.h));
+        const good = [...offsets].sort((a, b) => b[1] - a[1]).map(([o]) => o).filter((o, i, A) => i === 0 || (steady(o) && (ahead(o, A[0]) || group.every((c) => !c.numbers.includes(o) || only(c)))));
+        for (const c of group) c.off = good.find((o) => c.numbers.includes(o));
         for (const c of group) {
           // Nur die Seitenzahl herausnehmen: "Kapitel 3" steht als Kolumnentitel auf mehreren Seiten, als Überschrift nur einmal
-          c.own = c.row.size > 1.12 * body || +STEP.exec(c.row.text)?.[1] === off + c.p.no;      // Überschrift, deren Nummer nur zufällig mit den Seiten zählt
+          const m = c.off === undefined ? 0 : offsets.get(c.off), off = c.off;
+          c.own = c.row.size > 1.12 * body || step(c.row.text) === off + c.p.no;      // Überschrift, deren Nummer nur zufällig mit den Seiten zählt
           c.key = c.row.text.toLowerCase().replace(m >= need && !c.own ? new RegExp(`(^|\\D)${off + c.p.no}(?!\\d)`) : /$^/, "$1#").replace(/[\s|•·–—-]+/g, " ").trim();
           if (c.key.length > 1) add(keys, c.key);
         }
         const own = (c) => c.own || (side === "bottom" && (keys.get(c.key) || 0) < 2 && /^\D{0,2}\d{1,3}\D.*\p{L}.*[.!?]["“”»)]*$/u.test(c.row.text));    // Fußnote mit normal gesetzter Zahl
         const unique = group.length >= 3 && group.every((c) => c.row.size >= 0.98 * body) && [...keys.values()].every((v) => v < 2);       // ein Kolumnentitel ist kleiner oder wiederholt sich, Überschriften nie
-        const counted = (c) => m >= need && c.numbers.includes(off) && !own(c) && (!unique || PAGE_NUMBER.test(c.row.text));
+        const counted = (c) => c.off !== undefined && offsets.get(c.off) >= need && !own(c) && (!unique || PAGE_NUMBER.test(c.row.text));
         const sure = (c) => counted(c) || (n >= 3 && (keys.get(c.key) || 0) >= 2 && !own(c));
         const share = group.filter(sure).length / group.length;
         if (group.length >= need && share >= 0.6) group.forEach((c) => { drop(c.row); if ((keys.get(c.key) || 0) >= 2) gone.add(c.key); });
@@ -452,7 +463,7 @@ function markFurniture(pages, body, D) {
   for (const p of pages) for (const l of p.lines) {
     if (l.out || !inMargin(l, p)) continue;
     const k = normKey(l.text), c = counts.get(k) || 0;
-    if (STEP.test(l.text) && forms.get(k).size === c) continue;             // "Tag 1", "Tag 2" …: jede Nummer nur einmal, also Überschriften
+    if (step(l.text) >= 0 && forms.get(k).size === c) continue;             // "Tag 1", "Tag 2" …: jede Nummer nur einmal, also Überschriften
     if (PAGE_NUMBER.test(l.text) || (n >= 4 && c >= threshold) || (c >= 2 && small.get(k))) { l.out = "furniture"; removed++; }
   }
   return removed;
@@ -487,7 +498,35 @@ function setFrames(pages, body) {
       // eigene Seite nur, wenn sie klar vom Rest abweicht (andere Ränder), sonst der Rand des ganzen Buchs
       const e = own && (!both || (own.firm && Math.abs(own.right - both.right) > 1.5 * body)) ? own : both || own || edges(L);
       for (const l of L) { l.col = 0; l.colL = e.left; l.colR = Math.max(e.right, 0); }
+      if (p.web) putBack(p);
     }
+  }
+}
+
+/**
+ * Browser drucken alles mit position: relative (oft Überschriften) erst nach dem übrigen Text der Seite.
+ * Einspaltige Seite: Zeilen, die aus der Reihe fallen und allein auf ihrer Höhe stehen, kommen an ihren Platz.
+ */
+function putBack(p) {
+  const L = p.lines.filter((l) => !l.out), len = L.map(() => 1), from = L.map(() => -1);
+  const over = (l, A) => !A.length || Math.min(l.x1, Math.max(...A.map((a) => a.x1))) > Math.max(l.x0, Math.min(...A.map((a) => a.x0)));      // darüber oder darunter, nicht links oder rechts davon
+  L.forEach((l, i) => { for (let j = 0; j < i; j++) if (L[j].base <= l.base + 0.5 && len[j] + 1 > len[i] && over(l, [L[j]])) { len[i] = len[j] + 1; from[i] = j; } });
+  const flow = new Set();                                                 // längste Folge, die nach unten läuft: der Fließtext
+  for (let i = len.indexOf(Math.max(...len)); i >= 0; i = from[i]) flow.add(L[i]);
+  const F = L.filter((l) => flow.has(l)), beside = (l) => F.some((a) => a.base - a.size < l.base && l.base - l.size < a.base);
+  const inside = (l) => over(l, F.filter((a) => a.base <= l.base).slice(-4)) && over(l, F.filter((a) => a.base > l.base).slice(0, 4));       // eine Seitenleiste steht neben dem Fließtext und bleibt, wo sie ist
+  const astray = (l) => { const i = L.indexOf(l), next = L.find((a, k) => k > i && flow.has(a)); return L.slice(0, i).some((a) => flow.has(a) && a.base > l.base + 0.5) || (next && next.base < l.base - 0.5); };
+  const groups = [];                                                      // Zeilen, die direkt untereinander stehen, bleiben zusammen (Block neben der Anschrift)
+  L.forEach((l, i) => { if (flow.has(l)) return; const g = groups[groups.length - 1]; if (g && g.end === i - 1 && Math.abs(l.base - L[g.end].base) < 2.2 * l.size) g.push(l); else groups.push([l]); groups[groups.length - 1].end = i; });
+  const lost = groups.filter((g) => !g.some(beside) && g.every(inside)).flat().filter((l) => astray(l) && /[\p{L}\p{N}]/u.test(l.text));
+  if (!lost.length || lost.length > 0.5 * L.length) return;
+  for (const l of lost) {
+    p.lines.splice(p.lines.indexOf(l), 1);
+    let at = p.lines.findIndex((a) => flow.has(a) && a.base > l.base), top;
+    if (at < 0) at = p.lines.length;
+    for (top = at; top > 0 && !flow.has(p.lines[top - 1]); top--);         // Kästen (float) druckt der Browser zuerst: Was darüber steht, kommt davor
+    p.lines.splice(p.lines.slice(top, at).every((a) => a.out || a.base > l.base) ? top : at, 0, l);
+    flow.add(l);
   }
 }
 
@@ -624,6 +663,9 @@ function mergeOutlines(bookmarks, entries) {
 
 // ---------------------------------------------------------------- Fußnoten
 
+/** Maßeinheit vor einer Hochzahl: m², kg/m³, 144 in², m/s² (aber nicht "Kants²", "in den 1960s²", "she believed in²") */
+const UNIT = /(?:^|[^\p{L}'’])(?:[kcdmµμ]?m|ft|yd)$|(?:\d\s?|\/\s?|\bper )(?:in|mi)$|[/·⋅]\s?s$/u;
+
 /** Kleingedrucktes am Seitenende, das mit einem Zeichen beginnt, das auch im Text steht. */
 function collectNotes(pages, body, lead) {
   const notes = new Map(), raised = (l) => { const r = l.runs.find((x) => x[0].trim()); return (r?.[1][2] === 1 && /^\s*(\d{1,3}|[*†‡§¶]{1,4})[.)]?\s*$/.exec(r[0])?.[1]) || ""; };
@@ -669,7 +711,9 @@ function collectNotes(pages, body, lead) {
         if (marks[i]) {
           cur = { id: ++id, mark: marks[i], page: p.no, lines: [] };
           notes.set(cur.id, cur);
-          for (const r of refs) { const run = r.runs.find((q) => q[1][2] === 1 && !q[2] && q[0].trim() === cur.mark); if (run) { run[2] = cur.id; break; } }
+          // "24 m²" ist kein Fußnotenzeichen – außer es gibt kein anderes: Eine Fußnote ohne Verweis ginge verloren
+          const at = (unit) => refs.flatMap((r) => r.runs.filter((q, k) => q[1][2] === 1 && !q[2] && q[0].trim() === cur.mark && (unit || !/^[234]$/.test(cur.mark) || !UNIT.test(r.runs[k - 1]?.[0] || ""))))[0], run = at() || at(true);
+          if (run) run[2] = cur.id;
           stripMark(l, cur.mark);
         }
         if (cur) { l.out = "note"; cur.lines.push(l); }
@@ -737,11 +781,21 @@ function pageItems(p, ctx) {
   });
 
   ctx.split = p.cols?.length > 1; ctx.slide = p.w > p.h;
-  // Text, der links um ein Bild fließt, endet am Bild und nicht am Seitenrand. Maßstab ist dann die längste Zeile daneben, wenn (fast) alle bis dorthin reichen
+  // Text, der links um ein Bild fließt, endet am Bild und nicht am Seitenrand: Maßstab ist dann die längste Zeile daneben, wenn (fast) alle bis dorthin reichen.
+  // Nur Fließtext, er geht oft klein weiter. Zutaten, Steckbriefe und Verse neben einem Bild beginnen jede Zeile groß oder mit einer Zahl und behalten ihre Zeilen
+  const goesOn = (a, b) => a && b && L[L.indexOf(a) + 1] === b && b.base > a.base && b.base - a.base < 1.3 * lead(a.size) && Math.abs(a.size - b.size) < 0.6 && a.bold === b.bold;
   for (const { bbox: [x, top, , bottom] } of p.keep || []) {
-    const near = L.filter((l) => l.x0 < x && l.x1 < x + 3 && x < l.colR && l.base > top && l.base < bottom + 2 * l.size), edge = Math.max(...near.map((l) => l.x1));
-    const open = near.filter((l, i) => near[i + 1] && !ended(l) && !BULLET.test(near[i + 1].text)), full = near.filter((l, i) => open.includes(l) && edge - l.x1 < near[i + 1].firstWord + 0.6 * l.size);
-    if (open.length > 2 && full.length >= 0.8 * open.length && near.reduce((s, l) => s + l.text.length, 0) > 25 * near.length && !isVerse(near, ctx)) near.forEach((l) => { l.edge = Math.min(l.edge ?? l.colR, edge); });
+    const near = L.filter((l) => l.x0 < x && l.x1 < x + 3 && x < l.colR && l.base > top && l.base < bottom + 2 * l.size), parts = [];
+    for (const l of near) if (goesOn(parts[parts.length - 1]?.slice(-1)[0], l)) parts[parts.length - 1].push(l); else parts.push([l]);
+    const below = (g) => { const last = g[g.length - 1], next = L[L.indexOf(last) + 1]; return goesOn(last, next) ? next : null; };      // der Absatz läuft unter dem Bild weiter
+    const open = (g) => g.map((l, i) => [l, g[i + 1] || below(g)]).filter(([l, n]) => n && !ended(l) && !BULLET.test(n.text));                  // Zeilen ohne Satzende, dazu die nächste
+    const small = (o) => o.filter(([, n]) => /^[^\p{L}\p{N}]*\p{Ll}/u.test(n.text)).length;
+    for (const g of [near, ...parts]) {
+      const o = open(g), edge = Math.max(...g.map((l) => l.x1)), few = (below(g) || g.some(ended)) && !o.some(([, n]) => /^\d/.test(n.text));      // nur eine, zwei Zeilen: vorsichtiger
+      if (!o.length || !(o.length > 2 || few) || small(o) < 0.25 * o.length || o.filter(([l, n]) => edge - l.x1 < n.firstWord + 0.6 * l.size).length < 0.8 * o.length) continue;
+      if (o.reduce((s, [l]) => s + l.text.length, 0) <= 25 * o.length || isVerse(g, ctx)) continue;
+      for (const q of g === near ? parts : [g]) if (open(q).length < 2 || small(open(q))) q.forEach((l) => { l.edge = Math.min(l.edge ?? l.colR, edge); });
+    }
   }
   for (const block of makeBlocks(L, ctx)) {
     flushPics(block[0].base - block[0].size);
@@ -779,7 +833,7 @@ function dropCaps(lines, ctx) {
     if (!beside.length) return;
     const first = beside.reduce((a, b) => (b.base < a.base ? b : a));
     const next = (/^[\p{L}\p{N}]+/u.exec(first.text) || [""])[0].toLowerCase(), letter = c.text.replace(/^[^\p{L}]/u, "");
-    const alone = /^[aioàéôoô]$/i.test(letter) && !ctx.words.has((letter + next).toLowerCase()) && ctx.words.has(next);   // "A man", aber "Alice"
+    const alone = /^[aioàéôoô]$/i.test(letter) && ctx.words.has(letter.toLowerCase()) && !ctx.words.has((letter + next).toLowerCase()) && ctx.words.has(next);   // "A man", aber "Alice" – und nie in einer Sprache, in der der Buchstabe kein Wort ist ("Alles", "Ich")
     first.runs = [[c.text + (alone ? " " : ""), first.runs[0][1]], ...first.runs];
     first.text = c.text + (alone ? " " : "") + first.text;
     first.plain = c.text + (alone ? " " : "") + first.plain;
@@ -790,16 +844,30 @@ function dropCaps(lines, ctx) {
 
 function makeBlocks(lines, ctx) {
   const blocks = [];
-  let cur = [];
-  for (const l of lines) {
+  let cur = [], quoteEnd = -1;
+  // Zitat in normaler Schriftgröße: ein Absatz, der links und rechts eingerückt ist und Abstand zu den anderen hat
+  const quoted = (i) => {
+    const before = lines[i - 1];
+    if (before && !ended(before) && !/[:;,–—-]$/.test(before.text) && !brokeOnPurpose(before, lines[i])) return -1;          // mitten im Satz beginnt kein Zitat
+    let k = i;
+    while (lines[k + 1]?.col === lines[i].col && Math.abs(lines[k + 1].x0 - lines[i].x0) < 2 && lines[k + 1].base > lines[k].base && lines[k + 1].base - lines[k].base < 1.2 * ctx.lead(lines[k].size)) k++;
+    const run = lines.slice(i, k + 1), right = Math.max(...run.map((l) => l.x1)), next = run.slice(1);
+    const prose = run.length > 2 && !run.some((l) => MARK.test(l.text) || BULLET.test(l.text) || /\S = \S|[{};]$|^[#$/]/.test(l.text)) && right - run[0].x0 > 0.55 * (run[0].colR - run[0].colL) && next.filter((l) => /^[^\p{L}]*\p{Ll}/u.test(l.text)).length >= 0.25 * next.length
+      && next.every((l, n) => /[-\u2010\u00ad]$/.test(run[n].text) || right - run[n].x1 < l.firstWord + 0.6 * l.size);      // jede Zeile ist voll: Fließtext, kein Gedicht, keine Liste, kein Programmtext
+    return prose && isQuote(run, ctx) ? k : -1;
+  };
+  for (const [i, l] of lines.entries()) {
     const p = cur[cur.length - 1];
     if (p) {
       const overlap = Math.min(l.x1, p.x1) - Math.max(l.x0, p.x0);
       const gap = l.base - p.base, normal = ctx.lead(Math.max(l.size, p.size));
       const shift = Math.abs(l.x0 - p.x0) > 0.9 * ctx.body, other = Math.abs(l.size - p.size) >= 0.5;
-      if (gap > 1.2 * normal && other && shift) { blocks.push(cur); cur = []; }          // Zitat, Bildunterschrift
+      const spaced = gap > 1.2 * normal, end = spaced ? quoted(i) : -1;
+      if (spaced && ((other && shift) || (quoteEnd === i - 1 ? shift || end < 0 : end > 0 && (shift || cur.some((q) => l.x0 - q.x0 > 0.9 * ctx.body))))) { blocks.push(cur); cur = []; }          // Zitat, Bildunterschrift
       else if (l.base < p.base - 2 || l.col !== p.col || gap > 2.1 * normal || (overlap < -2 && Math.abs(gap) > 0.4 * l.size) || Math.abs(l.size - p.size) > 0.14 * ctx.body) { blocks.push(cur); cur = []; }
+      if (end > 0) quoteEnd = end;
     }
+    if (!cur.length) quoteEnd = Math.max(quoteEnd, quoted(i));                   // Zitat gleich nach einer Überschrift oder oben auf der Seite
     cur.push(l);
   }
   if (cur.length) blocks.push(cur);
@@ -826,8 +894,17 @@ function blockParas(lines, ctx) {
   }
   const hanging = !verse && hang > plain && lines.slice(1).some(inside) && !lines.every((l, i) => i === 0 || inside(l) || BULLET.test(l.text));
 
+  // Gehört der Einzug (auch) zu einer Liste? Ihre Zeichen stehen links vom Text der Punkte oder zählen der Reihe nach. "3. Aufl." oder "p. 12" im Literaturverzeichnis steht dagegen genau unter dem übrigen Text
+  const signs = hanging ? lines.filter((l) => BULLET.test(l.text)) : [], under = (l) => !MARK.test(l.text) && lines.some((o, i) => i && inside(o) && !BULLET.test(o.text) && Math.abs(o.x0 - l.x0) < 1.5);
+  const rank = (l) => { const [, a, n, z] = /^\s*(\(?)(\d{1,3}|[a-z])([.)])/.exec(l.text) || []; return n ? [a + z + /\d/.test(n), /\d/.test(n) ? +n : n.charCodeAt(0)] : [l.text.trim()[0], 0]; };
+  const inRow = (l) => { const [k, n] = rank(l), R = signs.filter((o) => rank(o)[0] === k), at = R.indexOf(l); return n ? [R[at - 1], R[at + 1]].some((o, i) => o && rank(o)[1] === n + 2 * i - 1) : R.length > 1; };
+  const points = new Set(signs.length > 1 ? signs.filter((l) => inside(l) && (!under(l) || (inRow(l) && (signs.some((o) => !under(o)) || signs.every((o) => rank(o)[0] !== rank(l)[0] || inRow(o)))))) : []), lists = points.size > 1 || lines.every((l, i) => inside(l) || !lines[i + 1] || !inside(lines[i + 1]) || BULLET.test(l.text));
   const pitch = percentile(lines.slice(1).map((l, i) => l.base - lines[i].base), 0.25);
+  // Gilt der hängende Einzug auch hier? Ein Stück ohne eingerückte Zeile, durch Abstand abgesetzt, ist ein gewöhnlicher Absatz nach der Liste oder dem Verzeichnis
+  const hangs = (l) => { const at = lines.indexOf(l), apart = (i) => lines[i].base - lines[i - 1].base > 1.15 * pitch; let a = at, b = at; while (a > 0 && !apart(a)) a--; while (b + 1 < lines.length && !apart(b + 1)) b++; return lines.slice(a, b + 1).some(inside); };
   let cur = null, prev = null, rest = 0;
+  // Eingerückte Zeile nach einem Punkt, und die nächste läuft unter seiner Nummer weiter: kein hängender Einzug, sondern ein neuer Absatz
+  const opens = (l) => { const n = lines[lines.indexOf(l) + 1]; return cur.lines.length > 1 || (!!n && Math.abs(n.x0 - cur.first.x0) < 1.5 && !BULLET.test(n.text) && !brokeOnPurpose(l, n)); };
   const widest = Math.max(...lines.map((l) => l.x1));
   const open = (l, kind) => { cur = new Para(kind, l.page); out.push(["para", cur]); };
   for (const l of lines) {
@@ -847,9 +924,9 @@ function blockParas(lines, ctx) {
       const dash = DASH.test(l.text) && (done || broke || inside(l));
       if (verse) fresh = hard = true;                                      // jede Verszeile für sich, Abstand nur zwischen den Strophen
       else if (gap > (done && Math.abs(l.size - body) < 0.6 ? ctx.wide : 1.4) * normal || MARK.test(l.text)) fresh = true;
-      else if (hanging) fresh = !inside(l);
+      else if (hanging) fresh = inside(l) ? points.has(l) && (done || broke || prev.x0 - l.x0 > 0.5 * body) && looksLikeItem(l, prev) : broke || inside(prev) || BULLET.test(prev.text) || gap > 1.15 * pitch || (list && done) || (!lists && hangs(l));
       else if (broke) { fresh = true; hard = !done && !list; }
-      else if (inside(l) && done && (!inside(prev) || cur.lines.length === 1)) fresh = true;
+      else if (inside(l) && done && (!inside(prev) || cur.lines.length === 1) && !(cur.kind === "li" && l.x0 - cur.first.x0 > 0.5 * body && !opens(l))) fresh = true;
       else if (dash || (list && (done || l.x0 - prev.x0 > 0.5 * body || prev.x0 - l.x0 > 0.5 * body || cur.kind === "li") && looksLikeItem(l, prev))) fresh = true;
     }
     if (fresh) {
@@ -1078,6 +1155,15 @@ function joinParagraphs(items, ctx) {
     if (v.kind === "p" && last === "p" && !v.hard) inner.push(v);
     last = v.kind;
   }
+  // Bildunterschrift: steht direkt am Bild und ist kleiner gesetzt oder beginnt mit "Abb. 3". Sie setzt nie einen Absatz fort.
+  // Keine sind Überschriften und klein gesetzter Fließtext (Exkurs, Kasten), den das Bild nur unterbricht. "Abb. 3: …" ist auch ohne Bild daneben eine: Zweispaltig steht das Bild oft in der anderen Spalte.
+  const like = (q, v) => q?.[0] === "para" && q[1].first && q[1].kind !== "h" && Math.abs(q[1].first.size - v.first.size) < 0.3;
+  items.forEach(([t, v], i) => {
+    if (t !== "para" || !v.first || v.kind === "h") return;
+    const d = items[i + 1]?.[0] === "pic" ? 1 : items[i - 1]?.[0] === "pic" ? -1 : 0;           // auf dieser Seite steht das Bild
+    const runs = like(items[i - d], v) && [1, 2, 3].some((k) => like(items[i + k * d], v));
+    if (LABEL.test(v.text) || (d && (CAPTION.test(v.text) || (v.first.size < 0.94 * ctx.body && !runs)))) v.caption = v.apart = true;
+  });
   const usesIndent = inner.length >= 5 && inner.filter((v) => v.indent).length >= 0.6 * inner.length;
 
   const out = [];
@@ -1089,7 +1175,12 @@ function joinParagraphs(items, ctx) {
       while (pi >= 0 && (out[pi][0] === "para" ? out[pi][1].apart && !b.apart : out[pi][0] !== "break")) pi--;
       const a = pi >= 0 && out[pi][0] === "para" ? out[pi][1] : null;
       const flows = (k) => k === "p" || k === "li" || k === "quote" || k === "line";
-      if (a && flows(a.kind) && (b.kind === "p" || b.kind === a.kind) && !b.hard) {
+      // Ein Zitat läuft auf der nächsten Seite weiter: Das Stück unten auf der Seite ist oft zu kurz, um als Zitat erkannt zu werden
+      if (a?.kind === "p" && b.kind === "quote" && b.lines.length > 1 && b.first.page !== a.last.page && !ended(a.last) && /^[^\p{L}]?\p{L}/u.test(b.text)) {
+        const u = a.last, v = b.first, x = (at, l) => at - l.colL;
+        if (Math.abs(x(u.x0, u) - x(v.x0, v)) < 3 && x(v.edge ?? v.colR, v) - x(u.x1, u) < v.firstWord + 0.6 * u.size) { a.kind = "quote"; u.edge = u.x1; }
+      }
+      if (a && !b.caption && flows(a.kind) && (b.kind === "p" || b.kind === a.kind) && !b.hard) {
         const jumped = b.first.page !== a.last.page || b.first.col !== a.last.col || b.first.base < a.last.base - 2;
         const done = ended(a.last), broke = brokeOnPurpose(a.last, b.first), lower = isLower(b.text[0]);
         const list = BULLET.test(b.text) || DASH.test(b.text);

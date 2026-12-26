@@ -1,14 +1,14 @@
 // app.js – the whole flow: pick a file → make the book → send it or download it.
 // pdf.js is loaded in the background, so buttons work before it has arrived.
-import { convertPdf, ConvertError } from "./converter.js?v=8";
-import { buildEpub, previewHtml } from "./epub.js?v=8";
-import { inspectEpub, EpubError } from "./epubin.js?v=8";
-import { Reader } from "./reader.js?v=8";
-import { drawCover, firstDesign, fontsReady, jpegBytes, DESIGN_COUNT } from "./cover.js?v=8";
-import { pickTitle, pickAuthor } from "./title.js?v=8";
-import { STORES, guessStore, prefsUrl, uploadUrl, labels } from "./amazon.js?v=8";
+import { convertPdf, ConvertError } from "./converter.js?v=9";
+import { buildEpub, previewHtml } from "./epub.js?v=9";
+import { inspectEpub, EpubError } from "./epubin.js?v=9";
+import { Reader } from "./reader.js?v=9";
+import { drawCover, firstDesign, fontsReady, jpegBytes, DESIGN_COUNT } from "./cover.js?v=9";
+import { pickTitle, pickAuthor } from "./title.js?v=9";
+import { STORES, guessStore, prefsUrl, uploadUrl, labels } from "./amazon.js?v=9";
 
-export const APP_VERSION = "8";
+export const APP_VERSION = "9";
 window.__appVersion = APP_VERSION;                       // index.html checks this (stale offline copy?)
 
 const base = new URL(".", import.meta.url);
@@ -18,9 +18,9 @@ function loadPdfjs() {
   if (pdfjs) return pdfjs;
   const again = tries++ ? `&try=${tries}` : "";          // browsers remember a failed import, so ask under a new address
   pdfjs = (async () => {
-    await import(`./vendor/pdfjs/polyfills.mjs?v=8${again}`);   // must come before pdf.js (older Safari)
+    await import(`./vendor/pdfjs/polyfills.mjs?v=9${again}`);   // must come before pdf.js (older Safari)
     const lib = await import(`./vendor/pdfjs/pdf.min.mjs${again.replace("&", "?")}`);
-    lib.GlobalWorkerOptions.workerSrc = url(`vendor/pdfjs/pdf.worker.entry.mjs?v=8${again}`);
+    lib.GlobalWorkerOptions.workerSrc = url(`vendor/pdfjs/pdf.worker.entry.mjs?v=9${again}`);
     return lib;
   })();
   pdfjs.catch(() => { pdfjs = null; });
@@ -184,9 +184,9 @@ function openDialog(d) {
 document.querySelectorAll("dialog").forEach((d) => {
   let down = false;                                      // close only if the press began and ended on the dark area outside
   const outside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
-  d.addEventListener("pointerdown", (e) => { down = outside(e) && performance.now() - d.since > 500; });   // 500 ms: the second half of a double click
+  d.addEventListener("pointerdown", (e) => { down = outside(e) && e.timeStamp - d.since > 500; });   // 500 ms: the second half of a double click
   d.addEventListener("click", (e) => { if ((down && outside(e)) || e.target.closest("[data-close]")) d.close(); });
-  d.addEventListener("click", (e) => { if (performance.now() - d.since < 400) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);     // the second of two quick taps wasn't meant for a button that has only just appeared
+  d.addEventListener("click", (e) => { if (e.timeStamp - d.since < 400) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);     // the second of two quick taps wasn't meant for a button that has only just appeared (timeStamp: when it was tapped, however busy the page was)
   d.addEventListener("close", () => { if (d.contains($("toast"))) body.append($("toast")); });
 });
 
@@ -726,7 +726,7 @@ function fail(e) {
   go("error");
   $("err-title").textContent = t;
   const still = code === "scanned" || code === "garbled", asIs = still && !job.password, big = asIs && job.file.size > MAIL_LIMIT;
-  $("err-text").textContent = (several && job ? `“${job.file.name}”: ` : "") + (still && !asIs ? d.replace(/You can still.*/, "The PDF itself is still locked. Save a copy without the password, then you can send that one as it is.") : d);
+  $("err-text").textContent = (several && job && code !== "network" && code !== "old" ? `“${job.file.name}”: ` : "") + (still && !asIs ? d.replace(/You can still.*/, "The PDF itself is still locked. Save a copy without the password, then you can send that one as it is.") : d);
   if (big) $("err-text").textContent += ` It’s ${mb(job.file.size)}, too big for email, so ${IS_TOUCH ? "choose Kindle in the menu, or do this on a computer" : "upload it at Amazon"}.`;
   $("send-original").hidden = !asIs;
   $("err-again").hidden = code !== "network";
@@ -749,7 +749,7 @@ document.querySelector(".mark").addEventListener("click", (e) => {     // a tap 
 
 if (IN_APP) {
   $("inapp").hidden = false;
-  $("inapp-copy").addEventListener("click", async () => { const link = location.origin + tail(); toast(await copy(link) ? "Link copied. Paste it into Chrome." : link, 6000); });
+  $("inapp-copy").addEventListener("click", async () => { const link = location.origin + tail(); toast(await copy(link) ? `Link copied${address() ? ", with your Kindle email in it" : ""}. Paste it into Chrome.` : link, 6000); });
 }
 
 {                                                        // the sheet: the reader's story again, in PDF-sized print

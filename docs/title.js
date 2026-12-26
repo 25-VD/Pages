@@ -4,7 +4,7 @@
 const FILE_LIKE = /\.(pdf|epub|docx?|odt|rtf|pages|indd|qxd|qxp|tex|dvi|ps|pptx?|xlsx?|html?|txt|exe|cdr|ai|fm|wpd|key)\s*$/i;
 const SITE_IN_BRACKETS = /[([{][^)\]}]*\b[\w-]+\.(?:org|com|net|io|info|me|cc|to|de|ro|eu|co\.uk)\b[^)\]}]*[)\]}]/gi;
 
-/** "1. Teil", "Kapitel 3", "Contents": a heading inside a book, not the name of one. "Kapitel 1: Warum wir laufen" says enough. */
+/** "1. Teil", "Kapitel 3", "Contents": a heading inside a book, not the name of one. */
 const SECTION = /^(?:(?:\d+|x{0,3}(?:ix|iv|v?i{0,3}))\s*[.)]?\s*)?(?:teil|kapitel|abschnitt|part|chapter|section|partie|chapitre|parte|cap[ií]tulo|capitolo|partea|capitolul|rozdzia[łl]|fejezet|hoofdstuk|deel|inhalt(?:sverzeichnis)?|(?:table of )?contents|vorwort|einleitung|einführung|preface|foreword|introduction|prolog(?:ue)?|impressum|abstract|zusammenfassung|summary|sommaire|table des matières|cuprins|indice|índice)\s*(?:\d+|x{0,3}(?:ix|iv|v?i{0,3})|one|two|three|first|eins|zwei|drei|un|une|unu)?\s*[.:]?$/i;
 
 /** True for titles nobody would put on a cover. */
@@ -38,6 +38,13 @@ export function titleFromFileName(name) {
   return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
 
+/** "Chapter 1 Why we run", "Part One", "Erster Teil", "1. Introduction": the book opens with its first section, so the file name says more.
+    A later number ("Chapter 7 The Politics of Memory") or a file called "ch01.pdf" is one chapter on its own: there the heading says more. */
+const PART = "(?:chapter|part|book|volume|kapitel|teil|buch|band|chapitre|partie|livre|tome|cap[ií]tulo|parte|libro|tomo|capitolo|capitolul|partea|cartea|volumul|rozdział|część|księga|tom|hoofdstuk|deel)";
+const ORDINAL = "(?:0*1|i|first|erste[rs]?|premi(?:er|[eè]re)|primer[oa]?|prim[oa]|pierwsz[ya]|eerste)";
+const OPENING = new RegExp(`^(?:${PART}\\s+(?:${ORDINAL}|one|the first|eins|unu|(?:î|i)nt(?:â|a)i)(?![\\p{L}\\p{N}])|${ORDINAL}[.)]?\\s+${PART}(?!\\p{L})|(?:1[.)]?|I[.)])\\s+\\p{L})`, "iu");
+const PIECE = /^(?:ch|chap|chapter|kap|kapitel|cap|cap[ií]tulo|capitol(?:o|ul)?|chapitre|rozdzia[łl]|hoofdstuk|part|partea|teil|sec|section|unit|lesson|lektion|reading|week|woche)[\s.\-]*\d+$/iu;
+
 /** Order: real metadata title, then a meaningful file name, then the biggest text on page 1.
     A one-word or all-lowercase file name ("tracemonkey", "typ_paper") says less than a longer title printed on the first page. */
 export function pickTitle({ metaTitle = "", fileName = "", guess = "" }) {
@@ -47,7 +54,7 @@ export function pickTitle({ metaTitle = "", fileName = "", guess = "" }) {
   const words = (t) => t.split(/\s+/).length, same = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   if (printed && same(printed) === same(fromFile)) return printed === printed.toUpperCase() ? fromFile : printed;
   const plain = !/\s/.test(fileName) && fileName === fileName.toLowerCase();
-  const vague = isJunk(fromFile) || (words(fromFile) === 1 || plain) && words(printed) > words(fromFile);
+  const vague = isJunk(fromFile) || (words(fromFile) === 1 || plain) && words(printed) > words(fromFile) && (!OPENING.test(printed) || PIECE.test(fromFile));
   if (!vague) return fromFile;
   if (printed) return printed;
   return fromFile || "Untitled book";
