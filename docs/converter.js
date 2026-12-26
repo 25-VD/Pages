@@ -3,7 +3,7 @@
 // entsteht in layout.js.
 // Keine festen Schriftgrößen/-arten: Auf dem Kindle gelten die eigenen Einstellungen.
 
-import { structure, vocabulary, hyphenates, detectLanguage, noteText, normTitle, cellLines, Para } from "./layout.js?v=10";
+import { structure, vocabulary, hyphenates, detectLanguage, noteText, normTitle, cellLines, Para } from "./layout.js?v=11";
 
 const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ufffd]/g;
 
@@ -495,6 +495,7 @@ function tablesBetween(p, body, S, rules, all, busy, before) {
     if (!Q.length || Q.some((r) => r.wide)) return null;
     let bands = [];
     for (let k = i; k < j; k++) { const q = Q.filter((r) => r.y > S[k].y && r.y < S[k + 1].y); if (q.length) bands.push(q); else if (S[k + 1].y - S[k].y > 5) return null; }      // leere Zeilen zum Ausfüllen
+    if (!bands.length) return null;                                        // die einzige Zeile liegt genau auf einer Linie: durchgestrichen
     // Bildunterschrift, Überschrift oder Anmerkung zwischen den Linien bleibt Text
     const start = bands[0], last = bands[bands.length - 1];
     while (!before && start.length > 1 && lone(start[0]) && (long(start[0]) || /^(?:tab|fig|abb)/i.test(first(start[0]).text) || (bands.length === 1 && title(start[0])))) { start.shift(); y0 = start[0].base - 1.05 * start[0].size; }
@@ -665,14 +666,14 @@ function tablesBetween(p, body, S, rules, all, busy, before) {
     return { B: [x0, y0, x1, y1], X, Y, T, open: { X, extent, size, step: Math.max(before?.step || 0, ...steps2) }, top: top < 5 && top < Y.length - 1 ? top : 0 };
   };
   if (before) {
-    const { X, extent, size } = before, C = X.length - 1, at = (c) => X.findIndex((x, k) => k && (c.x0 + c.x1) / 2 < x) - 1;
+    const { X, extent, size } = before, most = 1.3 * Math.max(before.step, 1.2 * size), C = X.length - 1, at = (c) => X.findIndex((x, k) => k && (c.x0 + c.x1) / 2 < x) - 1;
     const fits = (r) => !r.wide && r.size < 1.2 * size && r.size > 0.8 * size && r.cells.every((c) => at(c) >= 0 && c.x0 > X[at(c)] - 2 && c.x1 < X[at(c) + 1] + 2);
     const exact = (r) => r.cells.filter((c) => { const [a, z] = extent[at(c)]; return Math.abs(c.x0 - a) < 2.5 || Math.abs(c.x1 - z) < 2.5 || Math.abs(c.x0 + c.x1 - a - z) < 5; }).length >= 0.6 * r.cells.length;
     let n = lines.findIndex((r, k) => k < 5 && r.y < 0.25 * p.h && !lone(r) && fits(r) && exact(r)); const rows = [];
-    while (n > 0 && lone(lines[n - 1]) && fits(lines[n - 1]) && lines[n].base - lines[n - 1].base < Math.max(1.3 * before.step, 2 * size) && lines[n - 1].y > 0.05 * p.h) n--;       // Rest einer mehrzeiligen Zelle
+    while (n > 0 && lone(lines[n - 1]) && fits(lines[n - 1]) && lines[n].base - lines[n - 1].base < most && lines[n - 1].y > 0.05 * p.h) n--;       // Rest einer mehrzeiligen Zelle
     if (n < 0 || lines.slice(0, n).some((r) => r.y > 0.12 * p.h)) return [];
     for (const r of lines.slice(n)) {
-      if (rows.length && r.base - rows[rows.length - 1].base > 1.3 * Math.max(before.step, 1.2 * size)) break;
+      if (rows.length && r.base - rows[rows.length - 1].base > most) break;
       if (!fits(r)) { if (rows.length && r.cells.length > 1 && !r.wide) return []; break; }                          // die Spalten liegen anders: eine neue Tabelle
       rows.push(r);
     }
@@ -866,7 +867,7 @@ export function sortPages(pages) {
   const vocab = pages.vocab = vocabulary(pages); vocab.unbroken = !hyphenates(pages.flatMap((p) => p.lines), vocab);
   pages.forEach((p, i) => {
     if (p.turned || (p.picture && p.images.length)) return;
-    p.tables = ruledTables(p, body, i, vocab, unfinished(pages[i - 1], p));
+    try { p.tables = ruledTables(p, body, i, vocab, unfinished(pages[i - 1], p)); } catch (e) { console.warn("Tabellen auf Seite", i + 1, e); p.tables = []; }          // lieber keine Tabelle als kein Buch
     for (const { bbox: t } of p.tables) { p.lines = p.lines.flatMap((l) => beside(l, t)); p.boxes = p.boxes.filter((b) => !(b[0] >= t[0] - 3 && b[1] >= t[1] - 3 && b[2] <= t[2] + 3 && b[3] <= t[3] + 3)); }
     if (p.tables.length && !p.images.length && p.boxes.length < 40) p.picture = false;
   });

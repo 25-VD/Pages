@@ -77,7 +77,7 @@ unter `docs/fonts/`, sonst keine fremden Bibliotheken und keine Server-Aufrufe. 
 `docs/` die Versionsnummer erhöhen, sonst zeigen Browser noch alte Teile:
 
 ```bash
-./web-version.sh 11
+./web-version.sh 12
 ```
 
 ## Installation von GitHub (auf jedem Mac)

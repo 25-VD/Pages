@@ -5,8 +5,8 @@
 //   * small repairs in the text files that Send to Kindle is known to stumble over, see repair()
 // Everything else in the book is copied byte for byte, never recompressed.
 
-import { zipWrite, crc32 } from "./epub.js?v=10";
-import { detectLanguage } from "./layout.js?v=10";
+import { zipWrite, crc32 } from "./epub.js?v=11";
+import { detectLanguage } from "./layout.js?v=11";
 
 const enc = new TextEncoder();
 const FONT_OBFUSCATION = new Set(["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"]);

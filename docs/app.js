@@ -1,14 +1,14 @@
 // app.js – the whole flow: pick a file → make the book → send it or download it.
 // pdf.js is loaded in the background, so buttons work before it has arrived.
-import { convertPdf, ConvertError } from "./converter.js?v=10";
-import { buildEpub, previewHtml } from "./epub.js?v=10";
-import { inspectEpub, EpubError } from "./epubin.js?v=10";
-import { Reader } from "./reader.js?v=10";
-import { drawCover, firstDesign, fontsReady, jpegBytes, DESIGN_COUNT } from "./cover.js?v=10";
-import { pickTitle, pickAuthor } from "./title.js?v=10";
-import { STORES, guessStore, prefsUrl, uploadUrl, labels } from "./amazon.js?v=10";
+import { convertPdf, ConvertError } from "./converter.js?v=11";
+import { buildEpub, previewHtml } from "./epub.js?v=11";
+import { inspectEpub, EpubError } from "./epubin.js?v=11";
+import { Reader } from "./reader.js?v=11";
+import { drawCover, firstDesign, fontsReady, jpegBytes, DESIGN_COUNT } from "./cover.js?v=11";
+import { pickTitle, pickAuthor } from "./title.js?v=11";
+import { STORES, guessStore, prefsUrl, uploadUrl, labels } from "./amazon.js?v=11";
 
-export const APP_VERSION = "10";
+export const APP_VERSION = "11";
 window.__appVersion = APP_VERSION;                       // index.html checks this (stale offline copy?)
 
 const base = new URL(".", import.meta.url);
@@ -18,9 +18,9 @@ function loadPdfjs() {
   if (pdfjs) return pdfjs;
   const again = tries++ ? `&try=${tries}` : "";          // browsers remember a failed import, so ask under a new address
   pdfjs = (async () => {
-    await import(`./vendor/pdfjs/polyfills.mjs?v=10${again}`);   // must come before pdf.js (older Safari)
+    await import(`./vendor/pdfjs/polyfills.mjs?v=11${again}`);   // must come before pdf.js (older Safari)
     const lib = await import(`./vendor/pdfjs/pdf.min.mjs${again.replace("&", "?")}`);
-    lib.GlobalWorkerOptions.workerSrc = url(`vendor/pdfjs/pdf.worker.entry.mjs?v=10${again}`);
+    lib.GlobalWorkerOptions.workerSrc = url(`vendor/pdfjs/pdf.worker.entry.mjs?v=11${again}`);
     return lib;
   })();
   pdfjs.catch(() => { pdfjs = null; });
