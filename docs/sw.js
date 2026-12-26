@@ -1,5 +1,5 @@
 // sw.js – Offline-Modus. Die Versionsnummer setzt ../web-version.sh.
-const VERSION = "11";
+const VERSION = "12";
 const CACHE = "pdf2kindle-v" + VERSION;
 const APP = ["styles.css", "app.js", "converter.js", "layout.js", "epub.js", "epubin.js", "reader.js", "cover.js", "title.js", "amazon.js",
   "vendor/pdfjs/polyfills.mjs", "vendor/pdfjs/pdf.worker.entry.mjs"].map((f) => `${f}?v=${VERSION}`);
@@ -9,8 +9,8 @@ const REST = ["./", "index.html", "manifest.webmanifest", "fonts/literata-latin.
   "vendor/pdfjs/wasm/jbig2.wasm", "vendor/pdfjs/wasm/openjpeg.wasm", "vendor/pdfjs/wasm/qcms_bg.wasm"];
 
 self.addEventListener("install", (e) => {
-  // "reload": am Zwischenspeicher des Browsers vorbei, dort können noch alte Dateien liegen
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll([...APP, ...REST].map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
+  // "no-cache": Im Zwischenspeicher des Browsers können noch alte Dateien liegen, also bei jeder beim Server nachfragen. Was die Seite eben erst geladen hat, kommt nicht noch einmal (beim ersten Besuch 370 KB)
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll([...APP, ...REST].map((u) => new Request(u, { cache: "no-cache" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {

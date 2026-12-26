@@ -50,7 +50,8 @@ hochgeladen.
    wie später am Kindle. Titel, Autor und Cover sind änderbar.
 3. **Download** speichert das EPUB. **Send to my Kindle** bringt es auf den Kindle:
    * iPhone, iPad und Safari am Mac: Das Teilen-Menü öffnet sich. *Kindle* wählen (wenn die App
-     installiert ist) oder *Mail*. Die Kindle-Adresse ist dann schon kopiert.
+     installiert ist) oder *Mail*. Die Kindle-Adresse ist dann schon kopiert. Am Mac geschieht das, sobald
+     eine Kindle-Adresse gespeichert ist. Vorher zeigt die Seite beide Wege wie in anderen Browsern.
    * Andere Browser können keine EPUBs weitergeben. Dort wird das Buch heruntergeladen, und die Seite
      zeigt den Weg zu Amazons Upload-Seite oder eine fertig adressierte E-Mail.
    * Für E-Mails sind 15 MB die Grenze. Größere Bücher gehen über die Kindle-App oder Amazons
@@ -77,7 +78,7 @@ unter `docs/fonts/`, sonst keine fremden Bibliotheken und keine Server-Aufrufe. 
 `docs/` die Versionsnummer erhöhen, sonst zeigen Browser noch alte Teile:
 
 ```bash
-./web-version.sh 12
+./web-version.sh 13
 ```
 
 ## Installation von GitHub (auf jedem Mac)

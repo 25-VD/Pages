@@ -6,11 +6,12 @@
 
 const SENTENCE_END = /[.!?:…]["“”»«'’)\]]*$/;
 const PAGE_NUMBER = /^[\s\-–—|•·]*(?:seite\s+|page\s+|pagina\s+|s\.\s*|p\.\s*)?(\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:\/|von|of)\s*\d{1,4})?[\s\-–—|•·]*$/i;
-const BULLET = /^\s*(?:[•●▪■◦‣∙♦*]\s|-\s|\(?\d{1,3}[.)]\s|\(?[a-z][.)]\s)/;
-const MARK = /^\s*[•●▪■◦‣∙♦]\s/;                               // gedruckter Punkt: immer ein eigener Eintrag, nie eine Überschrift
+const BULLET = /^\s*(?:[•●○▪■□◦‣∙♦❖➢✓✔*]\s|-\s|\(?\d{1,3}[.)]\s|\(?[a-z][.)]\s)/;
+const MARK = /^\s*[•●○▪■□◦‣∙♦❖➢✓✔]\s/;                               // gedruckter Punkt: immer ein eigener Eintrag, nie eine Überschrift
 const DASH = /^\s*[–—]\s/;                                    // Gedankenstrich am Zeilenanfang: Dialog oder Liste
 const SEPARATOR = /^(?:[*•·~+◆◇❖✦✻]\s*){3,12}$|^[⁂❦❧*#~◆◇❖✦✻]$|^[-–—_~]{3,}$|^[-–—~]\s*[*•◆❖✦o]\s*[-–—~]$/;
 const CAPTION = /^(?:fig(?:ure|ura|\.)?|abb(?:ildung|\.)|tab(?:le|elle|elul|leau|la|\.)|chart|diagramm?|grafik|karte|listing|algorithm(?:us)?|schema|foto|photo)\s*\d+/i;     // Bildunterschrift
+const SOURCE = /^\(?(?:quellen?|bildquelle|source|fuente|fonte|eigene (?:darstellung|abbildung|berechnung)|own (?:illustration|work))\b/i;                    // steht unter Bild oder Tabelle
 const LABEL = new RegExp(CAPTION.source + "(?:[.–-]\\d+)*[a-z]?(?:[.:]|\\s*[–—|])\\s", "i");      // "Abb. 3: …", "Figure 9. …", nicht "Abbildung 3 zeigt …"
 const MARGIN = 0.085;
 // "Tag 3", "Week 3", "Lektion 3": counts days or lessons, not pages
@@ -385,14 +386,40 @@ function pageNumbers(t) {
   return [...new Set(out)].slice(0, 6);
 }
 
+/**
+ * Seitenkopf oder -fuß aus zwei bis vier Zeilen, die so dicht stehen wie der Text ("Protokoll der Sitzung / vom 8. Februar / Seite 4 von 5").
+ * Er steht Wort für Wort und auf gleicher Höhe auch auf den Nachbarseiten, nur die Seitenzahl zählt weiter. Folien, die sich Zeile für Zeile aufbauen, wiederholen mehr als das.
+ */
+function headBlocks(pages, body) {
+  const need = pages.length <= 6 ? 1 : 2, out = [];
+  // "Tag 2 / Frühstück", "Frage 2 / 10 Punkte": Steht auf jeder Seite ein Eintrag, zählt auch seine Überschrift mit den Seiten. Sie bleibt
+  const title = (t) => step(t) >= 0 || /^(?:\d{1,3}[.)]\s|(?!(?:page|seite|pagina|página|pag|pág|blatt|folie|slide|sheet|p|s)[\s.])\p{L}+\.?\s+\d)/iu.test(t);
+  const like = (a, b) => a && b && Math.abs(a.y - b.y) < 1.6 && (a.text === b.text || (a.plain === b.plain && !title(a.text) && a.no.some((o) => b.no.includes(o))));
+  const depth = (a, b) => { let k = 0; while (b && like(a[k], b[k])) k++; return k; };
+  for (const top of [true, false]) {
+    const all = pages.map((p) => {
+      const rows = rowsOf(p);
+      if (!top) rows.reverse();
+      return Object.assign(rows.slice(0, 7).map((row) => ({ row, y: top ? row.base : p.h - row.base, text: row.text, plain: row.text.replace(/\d+/g, "#"), no: pageNumbers(row.text).map((v) => v - p.no) })), { n: rows.length });
+    });
+    const found = all.map((rows, i) => {
+      const k = [i - 2, i - 1, i + 1, i + 2].map((j) => depth(rows, all[j])).sort((a, b) => b - a)[need - 1], own = rows.slice(0, k);
+      return k >= 2 && k <= 4 && rows.n > k && own[k - 1].y < 0.2 * pages[i].h && own.every((r) => r.row.size <= 1.12 * body) && own.some((r) => /\p{L}{3}/u.test(r.text)) ? { p: pages[i], top, key: own[0].plain, rows: own.map((r) => r.row) } : null;
+    }).filter(Boolean);
+    out.push(...found.filter((f) => found.filter((g) => g.key === f.key).length >= Math.max(need + 1, 0.3 * pages.length)));
+  }
+  return out;
+}
+
 function markFurniture(pages, body, D) {
-  const n = pages.length, gone = new Set(), kept = [];
+  const n = pages.length, gone = new Map(), kept = [];                     // gone: Kolumnentitel → Schriftgröße
   let removed = 0;
   const drop = (row) => { for (const l of row.lines) if (!l.out) { l.out = "furniture"; removed++; } };
 
   const marks = new Map(pages.map((p) => [p, new Set(p.lines.flatMap((l) => l.runs.filter((r, i) => i > 0 && r[1][2] === 1).map((r) => parseInt(r[0], 10))))]));
   // Fußnote statt Fußzeile: beginnt mit einem hochgestellten Zeichen oder einem, das im Text hochgestellt steht
   const isNote = (row, p) => { const m = /^[^\p{L}\d]*(\d{1,3})(?!\d)/u.exec(row.text), r = row.lines[0].runs.find((x) => x[0].trim()); return !!m && /\p{L}/u.test(row.text) && (r?.[1][2] === 1 || marks.get(p).has(+m[1])); };
+  const blocks = headBlocks(pages, body);
   // 1) Zeilen, die für sich am oberen oder unteren Rand stehen und auf vielen Seiten auf gleicher Höhe wiederkehren
   for (let pass = 0; pass < 2; pass++) {
     for (const side of ["top", "bottom"]) {
@@ -447,7 +474,7 @@ function markFurniture(pages, body, D) {
         const counted = (c) => c.off !== undefined && offsets.get(c.off) >= need && !own(c) && (!unique || PAGE_NUMBER.test(c.row.text));
         const sure = (c) => counted(c) || c.echo || (n >= 3 && c.again && (keys.get(c.key) || 0) >= 2 && !own(c));
         const share = group.filter(sure).length / group.length;
-        if (group.length >= need && share >= 0.6) group.forEach((c) => { drop(c.row); if ((keys.get(c.key) || 0) >= 2) gone.add(c.key); });
+        if (group.length >= need && share >= 0.6) group.forEach((c) => { drop(c.row); if ((keys.get(c.key) || 0) >= 2) gone.set(c.key, Math.max(gone.get(c.key) || 0, c.row.size)); });
         else group.forEach((c) => {
           if ((counted(c) && PAGE_NUMBER.test(c.row.text)) || c.echo || (c.again && (keys.get(c.key) || 0) >= Math.max(3, 0.25 * n))) drop(c.row);
           else { kept.push(c); if (years || (!c.again && ((keys.get(c.key) || 0) > 1 || step(c.row.text) >= 0))) c.row.lines.forEach((l) => { l.head = true; }); }
@@ -455,7 +482,11 @@ function markFurniture(pages, body, D) {
       }
     }
   }
-  for (const c of kept) if (gone.has(c.key)) drop(c.row);                 // derselbe Kolumnentitel, auf einzelnen Seiten etwas versetzt
+  for (const c of kept) if (c.row.size <= 1.15 * gone.get(c.key)) drop(c.row);      // derselbe Kolumnentitel, auf einzelnen Seiten etwas versetzt. Deutlich größer ist es die Überschrift, die er wiederholt
+  for (const b of blocks) {
+    const L = b.rows.flatMap((r) => r.lines), stays = b.p === pages[0] && (b.top || n < 3) && !L.some((l) => l.out);       // auf der ersten Seite bleibt der Kopf stehen (Briefkopf), nur ohne Seitenzahl
+    if (!L.some((l) => l.head)) b.rows.filter((r) => !stays || PAGE_NUMBER.test(r.text)).forEach(drop);
+  }
 
   // 2) ganz am Rand: einzelne Seitenzahlen und Zeilen, die auf vielen Seiten gleich sind
   const counts = new Map(), small = new Map(), where = new Map();
@@ -597,7 +628,7 @@ function splitColumns(lines, page) {
   for (const l of lines) for (let x = Math.max(0, Math.floor(l.x0 / step)); x <= Math.min(cover.length - 1, Math.floor(l.x1 / step)); x++) cover[x]++;
   const x0 = Math.min(...lines.map((l) => l.x0)), x1 = Math.max(...lines.map((l) => l.x1));
   const cuts = [];
-  for (let i = Math.floor((x0 + 0.18 * (x1 - x0)) / step); i * step < x1 - 0.18 * (x1 - x0); i++) {
+  for (let i = Math.max(0, Math.floor((x0 + 0.18 * (x1 - x0)) / step)); i < cover.length && i * step < x1 - 0.18 * (x1 - x0); i++) {      // nur auf der Seite: Ein verirrtes Textstück kann Millionen Punkt weit draußen enden
     if (cover[i] > 0.06 * lines.length) continue;
     let j = i;
     while (cover[j] <= 0.06 * lines.length && j * step < x1) j++;
@@ -769,7 +800,14 @@ function collectNotes(pages, body, lead) {
         if (!m2) return "";
         return refs.some((r) => r.runs.some((q) => q[1][2] === 1 && q[0].trim() === m2[1])) ? m2[1] : "";
       };
-      const marks = region.map(mark);
+      const marks = region.map(mark), links = [];
+      // Jeder Verweis im Text gehört zu einer Fußnote, hochgestellte Zeichen zuerst: Eine Zeile, die nur mit einer Zahl beginnt ("… for more than / 10 seconds.", Zeilennummern im Code), bekommt keinen und gehört zur Zeile darüber
+      for (const i of [...marks.keys()].filter((k) => marks[k]).sort((a, b) => !raised(region[a]) - !raised(region[b]) || a - b)) {
+        // "24 m²" ist kein Fußnotenzeichen – außer es gibt kein anderes: Eine Fußnote ohne Verweis ginge verloren
+        const at = (unit) => refs.flatMap((r) => r.runs.filter((q, k) => q[1][2] === 1 && !q[2] && q[0].trim() === marks[i] && (unit || !/^[234]$/.test(marks[i]) || !UNIT.test(r.runs[k - 1]?.[0] || ""))))[0];
+        links[i] = at() || at(true);
+        if (links[i]) links[i][2] = true; else marks[i] = "";
+      }
       let s = marks.findIndex(Boolean);
       if (s < 0) {
         if (openNote && !carried && !region.some((l) => l.size > 0.94 * body)) { s = region.length; }
@@ -787,10 +825,7 @@ function collectNotes(pages, body, lead) {
         const l = region[i];
         if (marks[i]) {
           cur = { id: ++id, mark: marks[i], page: p.no, lines: [] };
-          notes.set(cur.id, cur);
-          // "24 m²" ist kein Fußnotenzeichen – außer es gibt kein anderes: Eine Fußnote ohne Verweis ginge verloren
-          const at = (unit) => refs.flatMap((r) => r.runs.filter((q, k) => q[1][2] === 1 && !q[2] && q[0].trim() === cur.mark && (unit || !/^[234]$/.test(cur.mark) || !UNIT.test(r.runs[k - 1]?.[0] || ""))))[0], run = at() || at(true);
-          if (run) run[2] = cur.id;
+          notes.set(cur.id, cur); links[i][2] = cur.id;
           stripMark(l, cur.mark);
         }
         if (cur) { l.out = "note"; cur.lines.push(l); }
@@ -832,14 +867,14 @@ function pageItems(p, ctx) {
 
   if (isDisplayPage(p, lines, ctx)) {                                      // Titelei, Widmung, Impressum: Zeilen lassen
     items.push(["break"]);
-    let prev = null;
+    let prev = null, last = null;                                          // letzter Absatz; dahinter kann schon das Logo stehen, das neben der Zeile beginnt
     for (const l of lines) {
       flushPics(l.base - l.size);
       const para = new Para(centered(l, body) ? "mid" : "line", l.page);
       para.big = l.size >= 1.25 * body ? (l.size >= 1.7 * body ? 2 : 1) : 0;
       para.space = !!prev && l.base - prev.base > 1.7 * lead(Math.min(l.size, prev.size));
-      if (prev && !brokeOnPurpose(prev, l) && Math.abs(prev.size - l.size) < 0.6 && !para.space && !centered(l, body)) items[items.length - 1][1].addLine(l, words);
-      else { para.addLine(l, words); items.push(["para", para]); }
+      if (prev && !brokeOnPurpose(prev, l) && Math.abs(prev.size - l.size) < 0.6 && !para.space && !centered(l, body)) last.addLine(l, words);
+      else { para.addLine(l, words); items.push(["para", last = para]); }
       prev = l;
     }
     flushPics(Infinity);
@@ -964,9 +999,17 @@ function blockParas(lines, ctx) {
     para.apart = true;
     return [["para", para], ...(caption.length < lines.length ? blockParas(lines.slice(caption.length), ctx) : [])];
   }
+  // Hängende Bildunterschrift: Die Folgezeilen stehen eingerückt unter dem Titel, nicht unter "Abbildung 3:". Folgt im selben Block noch etwas Eingerücktes, erkennt das unten der hängende Einzug
+  const [one, two] = lines, deep = (l) => l.x0 > one.x0 + 1.5 * one.size, stop = two && LABEL.test(one.text) && deep(two) ? lines.findIndex((l, i) => i && (Math.abs(l.x0 - two.x0) > 1 || Math.abs(l.size - one.size) > 0.3 || l.base - lines[i - 1].base > 1.5 * l.size)) : 0;
+  if (stop && !(stop > 0 && lines.slice(stop).some(deep))) {
+    const n = stop < 0 ? lines.length : stop, para = new Para("p", one.page);
+    lines.slice(0, n).forEach((l) => para.addLine(l, words));
+    para.apart = true;
+    return [["para", para], ...(n < lines.length ? blockParas(lines.slice(n), ctx) : [])];
+  }
   const left = Math.min(...lines.map((l) => l.x0));
   const inside = (l) => l.x0 - left > 0.6 * body;
-  const verse = isVerse(lines, ctx), inset = !verse && isQuote(lines, ctx), quote = inset && !MARK.test(lines[0].text);
+  const verse = isVerse(lines, ctx), inset = !verse && isQuote(lines, ctx), quote = inset && !lines.some((l) => MARK.test(l.text));
   if (inset) {                                                             // ein Zitatblock hat seinen eigenen rechten Rand
     const e = mode(lines.map((l) => l.x1), 1.5), edge = e.count >= 2 && e.share >= 0.4 ? e.value : Math.max(...lines.map((l) => l.x1));
     if (lines.length >= 3 || e.count >= 2) lines.forEach((l) => { l.edge = Math.min(l.colR, edge); });
@@ -1148,6 +1191,7 @@ function inContents(g, ctx) {
   const hit = (k) => key === k || (k.length > 6 && key.startsWith(k) && key.length < k.length * 1.3) || (key.length > 6 && k.startsWith(key) && k.length < key.length * 1.6);
   const on = (ctx.outline.byPage.get(g.page) || []).find(([k]) => hit(k));
   if (on && (marked || g.short)) return [on[1], true];
+  if (LABEL.test(g.text)) return [0];                                     // "Abb. 3: …" steht im Abbildungsverzeichnis, ist aber kein Kapitel
   if (g.short && key.length >= 3 && (marked || g.caps || g.mid || g.above > 1.3 * normal)) {
     const e = ctx.outline.titles.find((x) => key === x.key || x.key.replace(/^\d+/, "") === key || (key.length > 8 && x.key.startsWith(key) && x.key.length < key.length * 1.6));
     if (e) return [e.level];
@@ -1158,7 +1202,7 @@ function inContents(g, ctx) {
 function headingLevel(g, ctx) {
   const t = g.text, { body, lead } = ctx, r = g.size / body, normal = lead(g.size);
   if (g.lone) return 1;
-  if (!/[\p{L}\p{N}]/u.test(t) || t.length > 200) return 0;
+  if (!/[\p{L}\p{N}]/u.test(t) || t.length > 200 || (LABEL.test(t) && r < 1.17)) return 0;
   const legible = (t.match(/[\p{L}\p{M}\p{N}\s]/gu) || []).length >= 0.75 * t.length;
   const word = WORD.test(t) && !FORMULA.test(t) && legible, stop = /[.!?…,;]["“”»«'’)\]]*$/.test(t), words = t.split(/\s+/).length;
 
@@ -1251,6 +1295,7 @@ function joinParagraphs(items, ctx) {
     const d = items[i + 1]?.[0] === "pic" ? 1 : items[i - 1]?.[0] === "pic" ? -1 : 0;           // auf dieser Seite steht das Bild
     const runs = like(items[i - d], v) && [1, 2, 3].some((k) => like(items[i + k * d], v));
     if (LABEL.test(v.text) || (d && (CAPTION.test(v.text) || (v.first.size < 0.94 * ctx.body && !runs)))) v.caption = v.apart = true;
+    if (SOURCE.test(v.text) && v.text.length < 200 && (/^(?:pic|table)$/.test(items[i - 1]?.[0]) || items[i - 1]?.[1]?.caption)) v.caption = v.apart = true;
     // Über alle Spalten gesetzt (Tabelle, Zusammenfassung): Der Text darunter läuft von Spalte zu Spalte weiter. Eine zu lange Zeile mitten im Text einer Spalte gehört dagegen zu ihr
     const above = items[i - 1]?.[1]?.last, below = items[i + 1]?.[1]?.first;
     if (v.first.col < 0 && !(above?.col >= 0 && follows(above, v.first)) && !(below?.col >= 0 && follows(v.last, below))) v.apart = true;

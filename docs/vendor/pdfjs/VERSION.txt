@@ -1,7 +1,23 @@
 pdf.js 6.4.299 (pdfjs-dist, legacy build) – Apache-2.0 – https://github.com/mozilla/pdf.js
 
-Eine Stelle in pdf.worker.min.mjs ist geändert: Weiche Trennzeichen (U+00AD) werden nicht mehr verworfen,
+Zwei Dinge in pdf.worker.min.mjs sind geändert.
+Beim Austauschen gegen eine neue Version von pdf.js diese Änderungen wieder einbauen.
+
+1) Weiche Trennzeichen (U+00AD) werden nicht mehr verworfen,
 damit der Konverter getrennte Wörter wieder zusammensetzen kann:
   vorher:  if(l.isInvisibleFormatMark)continue;
   jetzt:   if(l.isInvisibleFormatMark&&"\xad"!==o.unicode)continue;
-Beim Austauschen gegen eine neue Version von pdf.js diese Änderung wieder einbauen.
+
+2) Wer nur die Zeichenbefehle einer Seite abfragt (page.getOperatorList(), so liest der Konverter das Buch),
+bekommt keine entpackten Fotos mehr dazu. Sie wurden ungenutzt weggeworfen und beim Ausschneiden noch einmal entpackt:
+bei Büchern mit vielen Fotos fast die Hälfte der Rechenzeit. page.render() arbeitet unverändert, die Bücher sind Byte für Byte gleich.
+Ausgenommen (k) sind Bilder, die auf mehreren Seiten vorkommen: Die hebt pdf.js für später auf. qn ist RenderingIntentFlag.OPLIST.
+  class OperatorList
+  vorher:  constructor(e=0,t){this._streamSink=t;this.fnArray=[];
+  jetzt:   constructor(e=0,t){this._streamSink=t;this.listOnly=!!(e&qn);this.fnArray=[];
+  buildFormXObject
+  vorher:  d=new CheckedOperatorList}
+  jetzt:   d=new CheckedOperatorList;d.listOnly=a.listOnly}
+  buildPaintImageXObject
+  vorher:  PDFImage.buildImage({
+  jetzt:   (k||!a.listOnly)&&PDFImage.buildImage({

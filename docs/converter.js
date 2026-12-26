@@ -3,7 +3,7 @@
 // entsteht in layout.js.
 // Keine festen Schriftgrößen/-arten: Auf dem Kindle gelten die eigenen Einstellungen.
 
-import { structure, vocabulary, hyphenates, detectLanguage, noteText, normTitle, cellLines, Para } from "./layout.js?v=11";
+import { structure, vocabulary, hyphenates, detectLanguage, noteText, normTitle, cellLines, Para } from "./layout.js?v=12";
 
 const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ufffd]/g;
 
@@ -39,12 +39,14 @@ function fontStyle(page, tc, fontName, cache) {
   let name = "";
   try { name = page.commonObjs.get(fontName)?.name || ""; } catch { /* noch nicht geladen */ }
   const family = tc.styles?.[fontName]?.fontFamily || "";
-  const st = { bold: BOLD.test(name) || BOLD.test(family), italic: ITALIC.test(name) || ITALIC.test(family), codes: known(name) };
+  const st = { bold: BOLD.test(name) || BOLD.test(family), italic: ITALIC.test(name) || ITALIC.test(family), codes: known(name), dings: /wingdings/i.test(name), courier: /courier/i.test(name) };
   cache.set(fontName, st);
   return st;
 }
 
 const isCap = (a, b) => /^\s*[„“"«»‚'‹›]?\p{L}['’]?\s*$/u.test(a.str) && a.size >= 1.7 * b.size && b.str.trim();   // Initiale vor normalem Text
+
+const HTML = /Skia|Quartz|cairo|WeasyPrint|Prince|PDFreactor|wkhtmltopdf|Qt \d|calibre/;      // aus HTML gedruckt: vom Browser oder von einem Programm für Bücher in HTML, beide malen nach den Regeln von CSS
 
 /** Browser drucken Links und Hervorhebungen mit position: relative erst nach dem übrigen Text der Seite: zurück in die Lücke ihrer Zeile. */
 export function fillGaps(frags) {
@@ -68,6 +70,19 @@ export function fillGaps(frags) {
     return false;
   });
   return parts.flatMap((c) => c.list);
+}
+
+/**
+ * Altes LaTeX druckt zwei Zeichen übereinander: ` und a sind à, ¸ und c sind ç, c und ein Kreis sind ©. Das zweite springt dafür zurück auf das erste.
+ * Die übrigen Akzente richtet fixAccents am Text. Diese hier brauchen den Ort: Ein ` steht auch in Programmen und Formeln, und ¸ kann zum Buchstaben davor gehören.
+ */
+function overprint(a, b) {
+  if (b.x > a.x + a.w - 0.15 * b.size || Math.abs(a.base - b.base) > 0.6 * b.size) return;
+  const last = a.str.slice(-1), first = b.str[0], sign = { "`": "\u0300", "¸": "\u0327" }[last];
+  const both = sign ? `${first === "\u0131" ? "i" : first}${sign}`.normalize("NFC") : first === "©" && last === "c" ? "©" : first === "©" && last === "R" ? "®" : "";
+  if (both.length !== 1) return;
+  a.str = a.str.slice(0, -1); a.w = Math.max(0, b.x - a.x);
+  b.str = both + b.str.slice(1);
 }
 
 function buildLines(frags, pno) {
@@ -103,7 +118,9 @@ function buildLines(frags, pno) {
   for (const f of frags) {
     if (!f.str) { if (f.eol && cur) cur.eol = true; continue; }
     if (cur) {
+      overprint(cur.frags[cur.frags.length - 1], f);
       const d = Math.abs(f.base - cur.lastBase), big = Math.max(f.size, cur.lastSize);
+      if (f.slanted && d < 0.5 && f.x > cur.lastX1 - 1) cur.eol = false;     // pdf.js meldet vor schräg gestellten Buchstaben immer ein Zeilenende, auch mitten in der Zeile
       if (cur.eol || d > 1.5 * big || (d > 0.6 * big && f.x < cur.lastX1 - 1) || (f.x < cur.lastX1 - 1 && isCap(f, cur.frags[cur.frags.length - 1])) || (cur.frags.length <= 2 && isCap(cur.frags.find((g) => g.str.trim()) || cur.frags[0], f))) finish();
     }
     if (!cur) cur = { frags: [], eol: false };
@@ -132,6 +149,20 @@ function slanted(d, mm) {
   return false;
 }
 
+/** So viele krumme Abschnitte, dass der Pfad allein schon eine Zeichnung ist (nachgezeichnete Bilder bestehen oft aus einem einzigen Pfad). */
+function sketched(d, mm) {
+  const w = 0.002 * (mm[2] - mm[0]), h = 0.002 * (mm[3] - mm[1]);
+  let x = 0, y = 0, crooked = 0, chain = 0;
+  for (let i = 0; d && i < d.length;) {
+    const step = [2, 2, 6, 4, 0][d[i]] ?? d.length, nx = d[i + step - 1], ny = d[i + step];
+    if (d[i] && step && Math.abs(nx - x) > w && Math.abs(ny - y) > h && ++crooked >= 40) return true;
+    if ((chain = d[i] ? chain + 1 : 0) >= 60) return true;                   // ein Linienzug mit so vielen Ecken
+    if (step) { x = nx; y = ny; }
+    i += step + 1;
+  }
+  return false;
+}
+
 /** Ein Pfad kann viele Linien enthalten (Distiller, Quartz): ein Kasten je Linienzug. Mit fünftem Wert: schräg. */
 function pieces(d, mm) {
   const out = []; let q = null, px = 0, py = 0;
@@ -148,6 +179,9 @@ function pieces(d, mm) {
   return out.length > 1 && out.length <= 400 ? out : [[mm[0], mm[1], mm[2], mm[3], slanted(d, mm) ? 1 : undefined]];
 }
 
+/** Nachgemachte Kursive: Der Schrift fehlt der kursive Schnitt, das Programm stellt die Buchstaben schräg. */
+const leans = (t) => t[0] * t[2] + t[1] * t[3] > 0.1 * Math.abs(t[0] * t[3] - t[1] * t[2]);
+
 function scanOps(pdfjs, ops, vp) {
   const O = pdfjs.OPS, U = pdfjs.Util;
   const painted = new Set([O.stroke, O.closeStroke, O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]);
@@ -160,16 +194,30 @@ function scanOps(pdfjs, ops, vp) {
   // clip: sichtbarer Ausschnitt in Seitenkoordinaten. Webseiten beschneiden Fotos nur damit, die PDF enthält trotzdem das ganze Bild
   const cut = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
   let ctm = [1, 0, 0, 1, 0, 0], white = false, pale = false, clip = [0, 0, vp.width, vp.height], clipNext = false;
+  // InDesign und PowerPoint legen Zierbilder weit über die Seite und zeigen davon nur einen Streifen: Gezeichnetes zählt nur, soweit man es sieht (1 pt Luft für Linien am Rand)
+  const shown = (b) => { const c = cut(b, clip); return c[0] > c[2] + 1 || c[1] > c[3] + 1 ? null : [Math.min(c[0], c[2]), Math.min(c[1], c[3]), Math.max(c[0], c[2]), Math.max(c[1], c[3])]; };
   let ghost = false, seen = 0;                                             // ghost: unsichtbarer Text (Texterkennung über einem Scan), seen: sichtbare Zeichen bisher
-  const stack = [], images = [], boxes = [], split = [];
-  let paths = 0;
+  const stack = [], images = [], boxes = [], split = [], slants = [];      // slants: wo schräg gestellte Buchstaben beginnen, run zählt sie bis zum nächsten aufrechten
+  let paths = 0, line = null, moved = false, run = null;
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i], args = ops.argsArray[i];
     switch (fn) {
       case O.save: stack.push([ctm.slice(), white, clip, pale, ghost]); break;
       case O.restore: [ctm, white, clip, pale, ghost] = stack.pop() || [ctm, white, clip, pale, ghost]; break;
       case O.setTextRenderingMode: ghost = args[0] === 3 || args[0] === 7; break;
-      case O.showText: if (!ghost) seen += args[0].length; break;
+      case O.beginText: line = [1, 0, 0, 1, 0, 0]; moved = true; break;
+      case O.setTextMatrix: line = args.length > 1 ? args : args[0]; moved = true; break;
+      case O.moveText: case O.setLeadingMoveText: if (line) line = U.transform(line, [1, 0, 0, 1, args[0], args[1]]); moved = true; break;
+      case O.showText: {
+        if (!ghost) seen += args[0].length;
+        const n = args[0].reduce((s, g) => s + (g?.unicode ? g.unicode.replace(/[\ufb00-\ufb06]/g, (c) => c.normalize("NFKC")).trim().length : 0), 0);
+        if (!n || !line) break;
+        const t = U.transform(vp.transform, U.transform(ctm, line));
+        if (leans(t)) { run = run || { n: 0, end: null }; if (moved) slants.push({ x: t[4], y: t[5], run, at: run.n }); run.n += n; }
+        else if (run) { if (moved) run.end = [t[4], t[5]]; run = null; }
+        moved = false;
+        break;
+      }
       case O.clip: case O.eoClip: clipNext = true; break;                       // gilt für den nächsten Pfad
       case O.transform: ctm = U.transform(ctm, args); break;
       case O.paintFormXObjectBegin:
@@ -180,8 +228,10 @@ function scanOps(pdfjs, ops, vp) {
       case O.paintFormXObjectEnd: [ctm, white, clip, pale, ghost] = stack.pop() || [ctm, white, clip, pale, ghost]; break;
       case O.setFillRGBColor: white = isWhite(args?.[0]); break;
       case O.setStrokeRGBColor: pale = isWhite(args?.[0]); break;        // weiße Tabellenlinien sieht niemand
+      case O.paintImageMaskXObject:                                         // Schablone: ein Bild aus einem Bit je Punkt, in der Füllfarbe gemalt (Federzeichnung, Handschrift)
       case O.paintImageXObject:
       case O.paintInlineImageXObject: {
+        if (fn === O.paintImageMaskXObject && (white || Math.min(Math.hypot(ctm[0], ctm[1]), Math.hypot(ctm[2], ctm[3])) < 50)) break;
         const pw = fn === O.paintImageXObject ? args[1] : args?.[0]?.width;
         const ph = fn === O.paintImageXObject ? args[2] : args?.[0]?.height;
         const full = box(U.transform(vp.transform, ctm), 0, 0, 1, 1), b = cut(full, clip), w = b[2] - b[0], h = b[3] - b[1];
@@ -193,12 +243,14 @@ function scanOps(pdfjs, ops, vp) {
         const [op, , mm] = args || [];
         if (clipNext) { if (mm) clip = cut(clip, box(U.transform(vp.transform, ctm), mm[0], mm[1], mm[2], mm[3])); clipNext = false; }
         if (!mm || !painted.has(op) || boxes.length > 20000 || (white && (op === O.fill || op === O.eoFill)) || (pale && (op === O.stroke || op === O.closeStroke))) break;
-        const b = box(U.transform(vp.transform, ctm), mm[0], mm[1], mm[2], mm[3]);
-        if (b.every(Number.isFinite)) boxes.push(slanted(args[1]?.[0], mm) ? [...b, 1] : b);
-        if (!b.every(Number.isFinite) || split.length > 20000) break;        // Schraffur, Landkarte: dann zählt wieder der ganze Pfad
+        const whole = box(U.transform(vp.transform, ctm), mm[0], mm[1], mm[2], mm[3]), b = shown(whole);
+        if (!whole.every(Number.isFinite) || !b) break;
+        boxes.push(sketched(args[1]?.[0], mm) ? [...b, 2] : slanted(args[1]?.[0], mm) ? [...b, 1] : b);
+        if (split.length > 20000) break;                                     // Schraffur, Landkarte: dann zählt wieder der ganze Pfad
         const own = split.length;
         for (const q of pieces(args[1]?.[0], mm)) {
-          const c = box(U.transform(vp.transform, ctm), ...q), a = split.length > own && split[split.length - 1];
+          const c = shown(box(U.transform(vp.transform, ctm), ...q)), a = split.length > own && split[split.length - 1];
+          if (!c) continue;
           // Gestrichelte Linie (Chrome malt jeden Strich einzeln in denselben Pfad): zusammen eine Linie
           const goesOn = a && !a[4] && !q[4] && [0, 1].some((k) => a[k + 2] - a[k] <= 2.5 && c[k + 2] - c[k] <= 2.5 && Math.abs(a[k] - c[k]) < 1 && Math.max(a[1 - k], c[1 - k]) - Math.min(a[3 - k], c[3 - k]) < 6);
           if (goesOn) { a[0] = Math.min(a[0], c[0]); a[1] = Math.min(a[1], c[1]); a[2] = Math.max(a[2], c[2]); a[3] = Math.max(a[3], c[3]); }
@@ -210,7 +262,7 @@ function scanOps(pdfjs, ops, vp) {
     }
   }
   for (const im of images) im.over = seen - im.seen;                       // sichtbare Zeichen, die auf dem Bild stehen
-  return { images, paths, boxes, split: split.length > 20000 ? null : split };
+  return { images, paths, boxes, split: split.length > 20000 ? null : split, slants };
 }
 
 /** Webseiten als PDF: Der Browser malt Listenpunkte als kleine Formen. Ohne sie laufen zwei Einträge einer Liste ineinander. */
@@ -218,7 +270,7 @@ function drawnMarks(lines, boxes) {
   const found = lines.map((l) => [l, boxes.find((b) => {
     const w = b[2] - b[0], h = b[3] - b[1], y = (b[1] + b[3]) / 2, s = l.size;
     return w > 0.15 * s && w < 0.6 * s && Math.abs(w - h) < 0.2 * s && b[2] < l.x0 - 0.1 * s && b[0] > l.x0 - 2.4 * s && y < l.base - 0.05 * s && y > l.base - 0.75 * s;
-  })]).filter((f) => f[1] && !/^[•●▪■◦‣∙]/.test(f[0].text)).map(([l, b]) => [l, b, l.x0]);
+  })]).filter((f) => f[1] && !/^[•●○▪■□◦‣∙❖➢]/.test(f[0].text)).map(([l, b]) => [l, b, l.x0]);
   for (const [l, b, x] of found) {
     if (!found.some(([m, c, z]) => m !== l && Math.abs(z - x) < 1 && Math.abs(c[0] - b[0]) < 1)) continue;            // ein einzelner Fleck ist kein Listenpunkt
     l.runs.unshift(["• ", [false, false, 0]]); l.text = "• " + l.text; l.x0 = b[0];
@@ -230,25 +282,55 @@ export async function extractPage(pdfjs, doc, pno, web) {
   const vp = page.getViewport({ scale: 1 });
   const ops = await page.getOperatorList();
   const tc = await page.getTextContent();
-  const cache = new Map(), frags = [];
-  let turned = 0, upright = 0, bad = 0;
+  const cache = new Map(), { images, paths, boxes, split, slants } = scanOps(pdfjs, ops, vp);
+  let frags = [], turned = 0, upright = 0, leaning = 0, bad = 0, more = null; const sides = [];
   for (const it of tc.items) {
     if (typeof it.str !== "string") continue;
     const t = pdfjs.Util.transform(vp.transform, it.transform);
-    if (Math.abs(t[1]) > 2 * Math.abs(t[0])) { turned += it.str.trim().length; continue; }   // senkrecht laufender Text (Randstempel)
+    if (Math.abs(t[1]) > 2 * Math.abs(t[0])) {                               // senkrecht laufender Text: Randstempel, Achsentitel
+      turned += it.str.trim().length;
+      const h = Math.hypot(t[2], t[3]), up = t[1] < 0, w = it.width || 0;
+      if (it.str.trim()) sides.push(up ? [t[4] - h, t[5] - w, t[4] + 0.3 * h, t[5]] : [t[4] - 0.3 * h, t[5], t[4] + h, t[5] + w]);
+      continue;
+    }
     upright += it.str.trim().length;
+    const lean = Math.abs(t[1]) > 0.27 * Math.abs(t[0]);                       // schräg gesetzt
+    if (lean) leaning += it.str.trim().length;
     const st = fontStyle(page, tc, it.fontName, cache);
     if (st.codes) it.str = it.str.replace(/[\ue000-\uf8ff]/g, (c) => st.codes.get(c) || c);
+    // Unterpunkte in Word: „§“ und andere Buchstaben aus Wingdings oder ein „o“ aus Courier New, danach eine weite Lücke
+    if (st.dings) it.str = it.str.replace(/[-oqvlnuw§¨·ØŸüþàè]/g, (c) => ("uwŸ".includes(c) ? "•" : String.fromCharCode(0xf000 + c.charCodeAt(0))));
+    else if (st.courier && it.str.trim() === "o") { const k = tc.items.indexOf(it), next = tc.items.slice(k + 1, k + 4).find((n) => n.str?.trim()), before = tc.items.slice(Math.max(0, k - 3), k).reverse().find((n) => n.str?.trim()), level = (n) => n && Math.abs(n.transform[5] - it.transform[5]) < 2; if (level(next) && next.transform[4] - it.transform[4] - it.width > 0.6 * Math.abs(it.transform[3]) && !level(before)) it.str = "◦"; }
     bad += (it.str.match(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd\ue000-\uefff\uf100-\uf8ff]/g) || []).length;          // Zeichen ohne Bedeutung
-    const size = Math.hypot(t[2], t[3]) || 1;
-    frags.push({ str: clean(it.str), x: t[4], base: t[5], size, w: it.width || 0, eol: !!it.hasEOL, bold: st.bold, italic: st.italic });
+    const size = Math.abs(t[0] * t[3] - t[1] * t[2]) / Math.hypot(t[0], t[1]) || 1;
+    const f = { str: clean(it.str), x: t[4], base: t[5], size, w: it.width || 0, eol: !!it.hasEOL, bold: st.bold, italic: st.italic, slanted: leans(t), lean: lean && [t[0], t[1]].map((v) => v / Math.hypot(t[0], t[1]) * (it.width || 0)) };
+    frags.push(f);
+    if (!f.slanted && f.str.trim()) more = null;
+    const from = f.slanted && !st.italic && (slants.find((a) => Math.abs(a.x - f.x) < 0.5 && Math.abs(a.y - f.base) < 0.5) || more);
+    if (!from) continue;
+    f.italic = true;                                                       // pdf.js hängt aufrechte Wörter, die folgen, an dasselbe Stück: dort trennen, wo es wieder aufrecht wird
+    let i = 0, left = from.run.n - from.at;
+    for (; i < f.str.length && left > 0; i++) if (f.str[i].trim()) left--;
+    more = left > 0 ? { run: from.run, at: from.run.n - left } : null;      // Blocksatz: Das nächste Wort kommt als eigenes Stück
+    if (!f.str.slice(i).trim()) continue;
+    const next = from.run.end, x = next && Math.abs(next[1] - f.base) < 0.5 * size && next[0] > f.x && next[0] < f.x + f.w ? next[0] : f.x + f.w * i / f.str.length;
+    frags.push({ ...f, str: f.str.slice(i), x, w: f.x + f.w - x, italic: false, slanted: false });
+    f.str = f.str.slice(0, i); f.w = x - f.x; f.eol = false;
+  }
+  // Wasserzeichen ("ENTWURF"): läuft quer über die Zeilen oder steht groß in der Seitenmitte. Schräge Spaltenköpfe und Überschriften bleiben Text
+  if (leaning && 2 * leaning < upright) {
+    const flat = frags.filter((f) => !f.lean && f.str.trim()), usual = flat.map((f) => f.size).sort((a, b) => a - b)[flat.length >> 1];
+    const crosses = ({ x, base, lean: [dx, dy] }) => flat.some((g) => { const k = (g.base - 0.3 * g.size - base) / dy; return k > 0 && k < 1 && x + k * dx > g.x && x + k * dx < g.x + g.w; });
+    frags = frags.filter((f) => !f.lean || !(crosses(f) || ((f.size > 1.5 * usual || f.w > 0.4 * vp.width) && Math.abs(f.base + f.lean[1] / 2 - vp.height / 2) < 0.2 * vp.height)));
   }
   const lines = buildLines(web ? fillGaps(frags) : frags, pno);
-  const { images, paths, boxes, split } = scanOps(pdfjs, ops, vp);
   drawnMarks(lines, boxes);
   page.cleanup();
-  return { web, lines, frags, images, paths, boxes, split, bad, chars: lines.reduce((n, l) => n + l.text.length, 0), turned: turned > upright, w: vp.width || 1, h: vp.height || 1 };
+  return { web, lines, frags, sides, images, paths, boxes, split, bad, chars: lines.reduce((n, l) => n + l.text.length, 0), turned: turned > upright, w: vp.width || 1, h: vp.height || 1 };
 }
+
+/** So viele Seiten ließen sich in der Zeit lesen, die das Ausschneiden der Fotos dieser Seite dauert (geschätzt, für den Fortschritt). Hintergründe und Logos zählen nicht. */
+const photoWork = (p) => p.images.reduce((n, im) => n + (/^g_/.test(im.id) || (p.chars >= 250 && (im.bbox[2] - im.bbox[0]) * (im.bbox[3] - im.bbox[1]) > 0.7 * p.w * p.h) ? 0 : (im.pw * im.ph) / 150000), 0);
 
 /** Anteil echter Buchstaben und Ziffern – bei PDFs mit kaputten Schriften kommt nur Zeichensalat heraus. */
 function readable(page) {
@@ -285,6 +367,14 @@ function columnRules(boxes, r, body) {
  * Was kein sauberes Gitter ist (Diagramm, Formular, Koordinatensystem), bleibt Sache von figureRegions.
  */
 export function ruledTables(p, body, pno, vocab, before) {
+  // Netz: Geht bei der Suche etwas schief oder fehlt den Zellen ein Buchstabe, hat die Seite eben keine Tabelle. Daran darf kein Buch scheitern und kein Text verloren gehen
+  const { frags } = p, ink = (s) => s.replace(/[^\p{L}\p{N}]|\p{Lm}/gu, "").length;       // ohne \p{Lm}: "ˆe" wird in der Zelle zu "ê"
+  const at = ({ bbox: b }) => p.frags.filter((f) => { const x = f.x + Math.min(f.w, 4) / 2 + 1, y = f.base - 0.3 * f.size; return x > b[0] && x <= b[2] && y > b[1] && y <= b[3]; });
+  try { return findTables(p, body, pno, vocab, before).filter((t) => ink(t.rows.flat(2).map((q) => q?.text || "").join("")) >= ink(at(t).map((f) => f.str).join(""))); }
+  catch (e) { console.warn(`Page ${pno + 1} read without tables:`, e); p.frags = frags; return before ? ruledTables(p, body, pno, vocab) : []; }
+}
+
+function findTables(p, body, pno, vocab, before) {
   const seg = [];                                                          // v: senkrecht, at: Lage, a–z: Anfang und Ende, area: Kante einer Fläche statt einer Linie
   const long = (p.split || p.boxes).filter((b) => !b[4] && b[2] - b[0] <= 2.5 && b[3] - b[1] > 0.6 * body);     // Word zeichnet eine Linie in mehreren Stücken (Zellenrand oben, Rest)
   for (const b of p.split || p.boxes) {
@@ -295,7 +385,7 @@ export function ruledTables(p, body, pno, vocab, before) {
     else if (h <= 2.5 && w > 6) add(false, (b[1] + b[3]) / 2);
     else if (w > 6 && h > 0.6 * body) { add(true, b[0], true); add(true, b[2], true); add(false, b[1], true); add(false, b[3], true); }
   }
-  if (seg.length > 4000 && p.split) return ruledTables({ ...p, split: null }, body, pno, vocab, before);       // dichte Zeichnung neben der Tabelle: ganze Pfade statt einzelner Linien
+  if (seg.length > 4000 && p.split) return findTables({ ...p, split: null }, body, pno, vocab, before);       // dichte Zeichnung neben der Tabelle: ganze Pfade statt einzelner Linien
   if (seg.length < 5 || seg.length > 4000) seg.length = 0;
   const group = seg.map((_, i) => i), root = (i) => { while (group[i] !== i) i = group[i] = group[group[i]]; return i; };
   const touch = (a, b, d) => a[0] <= b[2] + d && b[0] <= a[2] + d && a[1] <= b[3] + d && b[1] <= a[3] + d;
@@ -378,7 +468,7 @@ export function ruledTables(p, body, pno, vocab, before) {
       return most.map((m) => row.map((c) => c && c.filter((f) => Math.abs(f.base - m.base) < 5)));
     });
     // Ein Stapel einzelner Einträge, der nicht zu den Nachbarspalten passt: lieber ein Bild als Durcheinander
-    const starts = (l) => /^[•●▪■◦‣∙–-]\s/.test(l.text);
+    const starts = (l) => /^[•●○▪■□◦‣∙❖➢✓–-]\s/.test(l.text);
     const pile = (row) => row.some((c, k) => { const L = c ? linesOf(c) : [], later = L.slice(1); return L.length >= 4 && !L.some(starts) && median(L.slice(0, -1).map((l) => l.x1 - l.x0)) < 0.72 * (end(row, k) - X[k]) && later.filter((l) => /^\p{Ll}/u.test(l.text)).length < 0.2 * later.length; });
     if (parts.some(pile)) continue;
     const rows = parts.map((row) => row.map((frags, k) => {
@@ -421,12 +511,12 @@ function openTables(p, body, taken, before) {
   if (edges.length > 4000 || !(edges.length || before)) return [];
   edges.sort((a, b) => a[2] - b[2]);
   for (let i = 0; i < edges.length;) {                                     // Stücke auf gleicher Höhe verbinden: Word und Browser zeichnen Zelle für Zelle
-    let j = i, r = null; while (j < edges.length && edges[j][2] - edges[i][2] < 1.2) j++;
+    let j = i + 1, r = null; while (j < edges.length && edges[j][2] - edges[i][2] < 1.2) j++;
     for (const [x0, x1, y, far] of edges.slice(i, j).sort((a, b) => a[0] - b[0])) if (r && x0 - r.x1 < 3) { r.x1 = Math.max(r.x1, x1); r.far &&= far; } else rules.push(r = { x0, x1, y, far, level: i });       // far: andere Kante eines Farbstreifens
     i = j;
   }
   const sets = [], out = [], over = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
-  for (const r of rules) if (r.x1 - r.x0 > 60) { const s = sets.find(([q]) => Math.abs(q.x0 - r.x0) < 4 && Math.abs(q.x1 - r.x1) < 4); if (s) s.push(r); else sets.push([r]); }
+  for (const r of rules) if (r.x1 - r.x0 > 60 && r.x1 - r.x0 < 2 * p.w) { const s = sets.find(([q]) => Math.abs(q.x0 - r.x0) < 4 && Math.abs(q.x1 - r.x1) < 4); if (s) s.push(r); else sets.push([r]); }
   // Die letzte Tabelle der Seite davor läuft hier weiter, ohne Kopf und oft ohne jede Linie
   for (const d of before ? [0, before.shift] : []) if (!out.length && (!d || Math.abs(d) > 3)) {
     const G = { ...before, X: before.X.map((x) => x + d), extent: before.extent.map((e) => e.map((x) => x + d)) }, x0 = G.X[0], x1 = G.X[G.X.length - 1];
@@ -735,22 +825,36 @@ const apart = (l, frags, t) => [frags.filter((f) => f.x < t[0]), frags.filter((f
 
 /** Steht am Ende der Seite davor eine Tabelle ohne senkrechte Linien, nur noch die Seitenzahl darunter? Dann gelten ihre Spalten hier weiter. */
 function unfinished(q, p) {
-  const t = q?.tables?.reduce((a, b) => (a && a.bbox[3] > b.bbox[3] ? a : b), null), left = (r) => Math.min(...r.frags.filter((f) => f.str.trim()).map((f) => f.x));
+  const t = q?.tables?.reduce((a, b) => (a && a.bbox[3] > b.bbox[3] ? a : b), null), left = (r) => r.frags.reduce((x, f) => (f.str.trim() && f.x < x ? f.x : x), Infinity);
   const below = t?.open ? q.lines.filter((l) => l.base > t.bbox[3] + 2) : [];
   return t?.open && below.length < 3 && below.every((l) => l.base > 0.88 * q.h) ? { ...t.open, shift: left(p) - left(q) } : null;
+}
+
+/** Gedrucktes Inhaltsverzeichnis mit einer Linie unter jedem Eintrag? Links der Titel, am rechten Rand die Seitenzahl, nach unten nie kleiner. Es bleibt Text, sonst fände es niemand als Inhaltsverzeichnis. */
+function listsPages(L, b, body) {
+  const word = (l) => /\p{L}{2}/u.test(l.text), titles = L.filter(word), last = (l) => +/(?:^|\D)(\d{1,4})$/.exec(l.text.trim())?.[1];
+  const ends = L.filter((l) => last(l) && l.x1 > b[2] - 2 * body && (word(l) || titles.some((t) => t.x1 < l.x0 && Math.abs(t.base - l.base) < 0.5 * body))).sort((a, c) => a.base - c.base).map(last);
+  return ends.length > 2 && ends.length >= 0.6 * titles.length && ends[0] < ends[ends.length - 1] && ends.every((n, k) => !k || n >= ends[k - 1]);
 }
 
 /** Diagramme, Zeichnungen und Tabellen mit Linien bleiben als Bild erhalten – als Text wären sie nur Wortschnipsel. */
 export function figureRegions(p, body) {
   const thin = 1.6, found = [];
-  const boxes = p.boxes.map((b) => [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(p.w, b[2]), Math.min(p.h, b[3])])
+  const boxes = p.boxes.map((b) => [Math.max(0, b[0]), Math.max(0, b[1]), Math.min(p.w, b[2]), Math.min(p.h, b[3]), b[4] === 2, b[4] === 1])
     .filter((b) => b[2] >= b[0] && b[3] >= b[1] && (b[2] - b[0] > 0.5 || b[3] - b[1] > 0.5) && (b[2] - b[0]) * (b[3] - b[1]) < 0.8 * p.w * p.h)
     .filter((b) => !(b[2] - b[0] > 0.4 * p.w && b[3] - b[1] > body && b[3] - b[1] < 4 * body && p.lines.some((l) => l.size >= 1.15 * body && inside(l, b))));     // Balken hinter Überschriften
+  // Farbe hinter ein paar Wörtern einer Zeile (Code im Satz, Textmarker) ist keine Zeichnung. Schräg und nicht breiter als hoch ist ein gezeichneter Buchstabe (Schatten unter dem Titel eines Diagramms)
+  const marked = (b) => b[3] - b[1] > thin && b[3] - b[1] < 2.2 * body && !(b[5] && b[2] - b[0] < 1.5 * (b[3] - b[1])) && p.lines.some((l) => {
+    if (l.base < b[1] || l.base > b[3] + 1 || b[3] - b[1] > 2.2 * l.size) return false;
+    const f = l.frags.filter((q) => q.str.trim() && q.x < b[2] - 1 && q.x + q.w > b[0] + 1);
+    return f.length > 0 && Math.min(b[2], Math.max(...f.map((q) => q.x + q.w))) - Math.max(b[0], Math.min(...f.map((q) => q.x))) > 0.8 * (b[2] - b[0]) && l.x1 - l.x0 > 1.5 * (b[2] - b[0]);
+  });
+  for (let i = boxes.length - 1; i >= 0; i--) if (boxes.length < 2000 && marked(boxes[i])) boxes.splice(i, 1);
   const running = (y0, y1, b) => p.lines.filter((l) => l.base > y0 && l.base < y1 && l.x1 > b[0] && l.x0 < b[2] && l.text.length >= 30 && l.size > 0.8 * body && (l.text.match(/\p{Ll}/gu) || []).length > 0.6 * l.text.length).length;
 
   // 1) Zusammenhängende Striche und Flächen: auf ein grobes Raster malen und Inseln suchen
   const C = 6, W = Math.ceil(p.w / C) + 1, H = Math.ceil(p.h / C) + 1;
-  if (boxes.length >= 5) {
+  if (boxes.length >= 5 || boxes.some((b) => b[4])) {
     const grid = new Int32Array(W * H), cells = boxes.map((b) => [Math.floor(b[0] / C), Math.floor(b[1] / C), Math.floor(b[2] / C), Math.floor(b[3] / C)]);
     for (const [x0, y0, x1, y1] of cells) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) grid[y * W + x] = -1;
     let label = 0;
@@ -766,16 +870,21 @@ export function figureRegions(p, body) {
     }
     const isles = new Map();
     boxes.forEach((b, i) => {
-      const k = grid[cells[i][1] * W + cells[i][0]], e = isles.get(k) || { b: [Infinity, Infinity, -Infinity, -Infinity], n: 0, flat: 0 };
+      const k = grid[cells[i][1] * W + cells[i][0]], e = isles.get(k) || { b: [Infinity, Infinity, -Infinity, -Infinity], n: 0, flat: 0, rich: false };
       e.b = [Math.min(e.b[0], b[0]), Math.min(e.b[1], b[1]), Math.max(e.b[2], b[2]), Math.max(e.b[3], b[3])];
-      e.n++; if (b[3] - b[1] > thin && b[2] - b[0] > 0.8 * p.w * 0.3 && b[3] - b[1] < 2.2 * body) e.flat++;
+      e.n++; e.rich ||= b[4]; if (b[3] - b[1] > thin && b[2] - b[0] > 0.8 * p.w * 0.3 && b[3] - b[1] < 2.2 * body) e.flat++;
       isles.set(k, e);
     });
-    for (const e of isles.values()) if (e.n >= 5 && e.b[2] - e.b[0] >= 50 && (e.b[3] - e.b[1] >= 36 || (e.b[3] - e.b[1] >= 18 && columnRules(boxes, e.b, body) >= 3))) found.push({ b: e.b, stripes: e.flat >= 0.8 * e.n });
+    for (const e of isles.values()) if ((e.n >= 5 || e.rich) && e.b[2] - e.b[0] >= 50 && (e.b[3] - e.b[1] >= 36 || (e.b[3] - e.b[1] >= 18 && columnRules(boxes, e.b, body) >= 3))) found.push({ b: e.b, stripes: e.flat >= 0.8 * e.n, alone: e.n < 5 });
   }
 
   // 2) Tabellen mit waagerechten Linien (oben, unter dem Kopf, unten)
   const rules = boxes.filter((b) => b[3] - b[1] <= thin && b[2] - b[0] > 60).sort((a, b) => a[1] - b[1]);
+  // Strich unter einer Überschrift (Lebenslauf, README): Direkt darüber steht am linken Rand allein eine fette oder größere Zeile
+  const titled = (r) => {
+    const above = p.lines.filter((q) => q.base < r[1] + 1 && q.base > r[1] - 1.8 * q.size && q.x1 > r[0] && q.x0 < r[2]).sort((x, y) => y.base - x.base), l = above[0];
+    return l && Math.abs(l.x0 - r[0]) < 6 && l.text.length < 80 && !/\S\s{3,}\S/.test(l.text) && !above.some((q) => q !== l && l.base - q.base < 3) && (l.size >= 1.1 * body || l.runs.every((q) => q[1][0] || !q[0].trim()));
+  };
   while (rules.length >= 3) {
     const r = rules.shift(), same = rules.filter((q) => Math.abs(q[0] - r[0]) < 3 && Math.abs(q[2] - r[2]) < 3);
     same.forEach((q) => rules.splice(rules.indexOf(q), 1));
@@ -783,16 +892,18 @@ export function figureRegions(p, body) {
     for (const q of [...same, null]) {
       const last = part[part.length - 1];
       if (q && running(last[1], q[1], r) < 6) { part.push(q); continue; }
-      if (part.length >= 3) found.push({ b: [r[0], part[0][1], r[2], last[3]], table: true });
+      if (part.length >= 3 && part.filter(titled).length < 0.6 * part.length) found.push({ b: [r[0], part[0][1], r[2], last[3]], table: true });
       part = q ? [q] : [];
     }
   }
 
   const out = [];
-  for (const { b, stripes, table } of found.sort((x, y) => (y.b[2] - y.b[0]) * (y.b[3] - y.b[1]) - (x.b[2] - x.b[0]) * (x.b[3] - x.b[1]))) {
+  for (const { b, stripes, table, alone } of found.sort((x, y) => (y.b[2] - y.b[0]) * (y.b[3] - y.b[1]) - (x.b[2] - x.b[0]) * (x.b[3] - x.b[1]))) {
     if (out.some((o) => b[0] >= o[0] - 4 && b[1] >= o[1] - 4 && b[2] <= o[2] + 4 && b[3] <= o[3] + 4)) continue;
     const L = p.lines.filter((l) => inside(l, b)), prose = L.filter((l) => isProse(l, b, body)).length, cols = columnRules(boxes, b, body);
     if (cols < 4 && (prose >= 4 || prose > 0.4 * Math.max(4, L.length))) continue;       // ein Kasten mit normalem Text bleibt Text
+    if ((stripes || table) && listsPages(L, b, body)) continue;
+    if (alone && L.some((l) => l.text.length > 30 || l.size > 1.1 * body)) continue;       // mit dem Stift eingekringelter Text, Schmuckrahmen um eine Überschrift
     if (stripes || table) {                                               // Zeilen mit mehreren Zellen? Sonst ist es z. B. ein Listing
       const rows = new Map();
       for (const l of L) { const k = Math.round(l.base / 3); rows.set(k, (rows.get(k) || 0) + (l.text.match(/\S\s{3,}\S/g) || []).length + 1); }
@@ -807,6 +918,17 @@ export function figureRegions(p, body) {
         if (!own && (l.text.length > 46 || l.size > 1.02 * body || !inside(l, near) || /^(?:fig|abb|tab|figur|chart|grafik|diagram)/i.test(l.text) || (l.size > 0.95 * body && l.text.length > 12))) continue;
         r = [Math.min(r[0], l.x0 - 2), Math.min(r[1], l.base - l.size), Math.max(r[2], l.x1 + 2), Math.max(r[3], l.base + 0.3 * l.size)];
       }
+    }
+    // schräg gestellte Namen unter der Achse eines Diagramms
+    const e = r.slice();
+    for (const l of p.lines) for (const f of l.frags) {
+      if (!f.lean || !f.str.trim() || !ends(f).some(([x, y]) => x > e[0] - 12 && x < e[2] + 12 && y > e[1] - 12 && y < e[3] + 12)) continue;
+      for (const [x, y] of ends(f)) r = [Math.min(r[0], x - 2), Math.min(r[1], y - f.size), Math.max(r[2], x + f.size), Math.max(r[3], y + 2)];
+    }
+    // senkrechte Titel neben der Achse, senkrechte Namen darunter
+    for (const q of p.sides || []) {
+      const mid = (q[1] + q[3]) / 2, tall = q[3] - q[1], beside = mid > e[1] && mid < e[3] && tall < 1.2 * (e[3] - e[1]) && q[2] > e[0] - 14 && q[0] < e[2] + 14, below = q[0] > e[0] - 4 && q[2] < e[2] + 4 && q[1] > e[1] && q[1] < e[3] + 14 && tall < e[3] - e[1];
+      if (beside || below) r = [Math.min(r[0], q[0]), Math.min(r[1], q[1]), Math.max(r[2], q[2]), Math.max(r[3], q[3])];
     }
     out.push([Math.max(0, r[0] - 3), Math.max(0, r[1] - 3), Math.min(p.w, r[2] + 3), Math.min(p.h, r[3] + 3)]);
   }
@@ -826,13 +948,17 @@ function joinNeighbours(list, p) {
     const a = out[i].bbox, b = out[j].bbox;
     const high = Math.min(a[3], b[3]) - Math.max(a[1], b[1]), gap = Math.max(a[0], b[0]) - Math.min(a[2], b[2]), width = Math.max(a[2], b[2]) - Math.min(a[0], b[0]);
     if (high < 0.6 * Math.min(a[3] - a[1], b[3] - b[1]) || gap > 0.1 * p.w || width > limit) continue;
+    const both = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+    if (p.lines.filter((l) => inside(l, both) && !inside(l, a) && !inside(l, b)).reduce((n, l) => n + l.text.length, 0) > 100) continue;      // dazwischen steht eine Bildunterschrift
     const scale = Math.max(out[i].pw / Math.max(1, a[2] - a[0]), out[j].pw / Math.max(1, b[2] - b[0]));
-    const bbox = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
-    out[i] = { bbox, pw: scale * width, ph: scale * (bbox[3] - bbox[1]), drawn: out[i].drawn || out[j].drawn };
+    out[i] = { bbox: both, pw: scale * width, ph: scale * (both[3] - both[1]), drawn: out[i].drawn || out[j].drawn };
     out.splice(j, 1); j = out.length;
   }
   return out;
 }
+
+/** Anfang und Ende eines schräg laufenden Textstücks. */
+const ends = (f) => [[f.x, f.base], [f.x + f.lean[0], f.base + f.lean[1]]];
 
 /** Entscheidet pro Seite: Text, ganze Seite als Bild, welche Bilder bleiben. */
 export function sortPages(pages) {
@@ -849,12 +975,16 @@ export function sortPages(pages) {
   // Verschiedene Fotos an derselben Stelle (Kochbuch, Reisetagebuch) bleiben.
   const shared = new Set(pages.flatMap((p) => p.images.filter((im) => /^g_/.test(im.id)).map(sig)));
   const decor = (im, p) => { const a = area(im, p) / (p.w * p.h); return shared.has(sig(im)) || a > 0.6 || (a < 0.05 && (im.bbox[3] < 0.15 * p.h || im.bbox[1] > 0.85 * p.h)); };
+  // Dieselbe Zeichnung an derselben Stelle mehrerer Seiten: Stempel oder Wasserzeichen aus Linien ("ENTWURF"), Logo
+  const spot = (b) => b.slice(0, 4).map((v) => Math.round(v / 2)).join(), stamps = new Map();
+  for (const p of pages) for (const k of new Set(p.boxes.filter((b) => b[4] === 2).map(spot))) stamps.set(k, (stamps.get(k) || 0) + 1);
+  for (const p of pages) p.boxes = p.boxes.filter((b) => b[4] !== 2 || stamps.get(spot(b)) < 2);
   pages.forEach((p, i) => {
     const big = p.images.some((im) => area(im, p) > 0.3 * p.w * p.h);
     const onPicture = (l) => p.images.some((im) => inside(l, im.bbox)), over = p.lines.filter(onPicture).length;
     const running = p.lines.filter((l) => l.text.length >= 40 && !onPicture(l)).length;       // hier beginnt schon der Text: keine Titelseite
     p.coverLike = running < 3 && (p.images.some((im) => area(im, p) > 0.35 * p.w * p.h) && p.chars < 600 || (p.chars < 400 && p.paths > 40));
-    p.picture = (p.chars < 250 && (p.paths > 40 || (big && p.lines.length > 0 && (i === 0 ? running < 3 : over >= 0.5 * p.lines.length)))) || p.turned || (texts[i].all >= 80 && texts[i].share < 0.55) || (i === 0 && n > 1 && p.coverLike);
+    p.picture = (p.chars < 250 && (p.paths > 40 || (p.lines.every((l) => l.text.length <= 30 && l.size < 14) && p.boxes.some((b) => b[4] === 2 && b[2] - b[0] > 0.5 * p.w && b[3] - b[1] > 0.5 * p.h)) || (big && p.lines.length > 0 && (i === 0 ? running < 3 : over >= 0.5 * p.lines.length)))) || p.turned || (texts[i].all >= 80 && texts[i].share < 0.55) || (i === 0 && n > 1 && p.coverLike);
     p.keep = p.images.filter((im) => im.pw >= 80 && im.ph >= 80 && area(im, p) >= 0.015 * p.w * p.h
       && !(p.chars >= 250 && im.over < 0.2 * p.chars && area(im, p) > 0.7 * p.w * p.h)   // Foto der Seite, der erkannte Text liegt unsichtbar darüber oder dahinter
       && !(n >= 4 && sigs.get(sig(im)) >= Math.max(3, 0.25 * n) && decor(im, p)));        // Logos auf jeder Seite weglassen
@@ -867,21 +997,36 @@ export function sortPages(pages) {
   const vocab = pages.vocab = vocabulary(pages); vocab.unbroken = !hyphenates(pages.flatMap((p) => p.lines), vocab);
   pages.forEach((p, i) => {
     if (p.turned || (p.picture && p.images.length)) return;
-    try { p.tables = ruledTables(p, body, i, vocab, unfinished(pages[i - 1], p)); } catch (e) { console.warn("Tabellen auf Seite", i + 1, e); p.tables = []; }          // lieber keine Tabelle als kein Buch
+    p.tables = ruledTables(p, body, i, vocab, unfinished(pages[i - 1], p));
     for (const { bbox: t } of p.tables) { p.lines = p.lines.flatMap((l) => beside(l, t)); p.boxes = p.boxes.filter((b) => !(b[0] >= t[0] - 3 && b[1] >= t[1] - 3 && b[2] <= t[2] + 3 && b[3] <= t[3] + 3)); }
     if (p.tables.length && !p.images.length && p.boxes.length < 40) p.picture = false;
   });
-  for (const p of pages) if (!p.picture) { p.figures = figureRegions(p, body); for (const b of p.figures) places.set(place(b), (places.get(place(b)) || 0) + 1); }
+  // Strich unter der Kopfzeile: auf vielen Seiten an derselben Stelle, also kein oberer Rand einer Abbildung (sonst wird alles bis zum nächsten Kasten ein Bild)
+  const rule = (b) => b[3] - b[1] <= 1.6 && b[2] - b[0] > 60, rules = new Map();
+  if (n >= 4) for (const p of pages) for (const k of new Set(p.boxes.filter(rule).map(place))) rules.set(k, (rules.get(k) || 0) + 1);
+  const lasting = (b) => rule(b) && rules.get(place(b)) >= Math.max(3, 0.25 * n);
+  for (const p of pages) if (!p.picture) { p.figures = figureRegions({ ...p, boxes: p.boxes.filter((b) => !lasting(b)) }, body); for (const b of p.figures) places.set(place(b), (places.get(place(b)) || 0) + 1); }
   for (const p of pages) {
     if (p.picture) continue;
     const regions = p.figures.filter((b) => !(n >= 4 && places.get(place(b)) >= Math.max(3, 0.25 * n) && p.lines.filter((l) => inside(l, b)).length < 4));
     if (regions.some((b) => (b[2] - b[0]) * (b[3] - b[1]) > 0.62 * p.w * p.h)) { p.picture = true; continue; }          // Formular, Karte, Infografik
-    p.keep = p.keep.filter((im) => !regions.some((b) => { const x = (im.bbox[0] + im.bbox[2]) / 2, y = (im.bbox[1] + im.bbox[3]) / 2; return x > b[0] && x < b[2] && y > b[1] && y < b[3]; }))
+    const within = (im, b) => { const x = (im.bbox[0] + im.bbox[2]) / 2, y = (im.bbox[1] + im.bbox[3]) / 2; return x > b[0] && x < b[2] && y > b[1] && y < b[3]; };
+    p.keep = p.keep.filter((im) => !regions.some((b) => within(im, b)))
       .concat(regions.map((bbox) => ({ bbox, pw: 2.5 * (bbox[2] - bbox[0]), ph: 2.5 * (bbox[3] - bbox[1]), drawn: true })));
-    p.keep = joinNeighbours(p.keep, p).concat(p.tables || []);
-    for (const { bbox, drawn, rows } of p.keep) {                          // Was im Bild steht, nicht noch einmal als Text
-      const L = rows ? [] : p.lines.filter((l) => inside(l, bbox));
-      if (drawn || L.filter((l) => isProse(l, bbox, body)).length < 4) p.lines = p.lines.flatMap((l) => (L.includes(l) ? past(l, bbox) : [l]));
+    const whole = joinNeighbours(p.keep, p), charts = whole.filter((im) => im.drawn);      // zwei Diagramme decken manchmal erst zusammen das Foto unter ihnen ab: nicht zweimal zeigen
+    p.keep = whole.filter((im) => im.drawn || !charts.some((c) => within(im, c.bbox))).concat(p.tables || []);
+    for (const im of p.keep) {                                             // Was im Bild steht, nicht noch einmal als Text
+      if (im.rows) continue;
+      const { bbox: b, drawn } = im, L = p.lines.filter((l) => inside(l, b)), w = b[2] - b[0], reach = (l) => (drawn ? 30 : l.size);
+      if (!drawn && L.filter((l) => isProse(l, b, body)).length >= 4) continue;
+      const tilted = (l) => l.frags.every((f) => !f.str.trim() || (f.lean && ends(f).every(([x, y]) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])));
+      if (drawn) p.lines = p.lines.filter((l) => !tilted(l));
+      const own = L.filter((l) => !tilted(l) && Math.max(b[0] - l.x0, l.x1 - b[2]) <= reach(l));
+      const cut = (l) => l.frags.some((f) => f.str.trim() && ((f.x < b[0] - reach(l) && f.x + f.w > b[0] + 2) || (f.x + f.w > b[2] + reach(l) && f.x < b[2] - 2)));      // läuft über den Rand hinaus: Das Bild zeigt nur ein Stück davon
+      p.lines = p.lines.flatMap((l) => (!L.includes(l) ? [l] : own.includes(l) ? [] : cut(l) ? [l] : past(l, b)));
+      if (!drawn) continue;
+      for (const l of own) { b[0] = Math.max(0, Math.min(b[0], l.x0 - 2)); b[2] = Math.min(p.w, Math.max(b[2], l.x1 + 2)); }      // Beschriftung am Rand: ganz ins Bild
+      im.pw *= (b[2] - b[0]) / w;
     }
   }
 }
@@ -1016,16 +1161,19 @@ export async function convertPdf(pdfjs, data, opts = {}) {
 
     // 1) alle Seiten lesen
     const pages = [];
-    let damaged = 0;
+    let damaged = 0, part = 0, photos = 0;                                 // part: Fortschritt insgesamt (0…1), photos: Arbeit an den Fotos bisher
     for (let i = 0; i < n; i++) {
-      pages.push(await extractPage(pdfjs, doc, i, /Skia|Quartz|cairo/.test(meta.Producer)).catch(() => { damaged++; return { lines: [], frags: [], images: [], paths: 0, boxes: [], bad: 0, chars: 0, turned: false, w: 1, h: 1 }; }));      // eine kaputte Seite kostet nicht das ganze Buch
-      progress(i + 1, n, "lesen", pages[i]);
+      pages.push(await extractPage(pdfjs, doc, i, HTML.test(meta.Producer)).catch(() => { damaged++; return { lines: [], frags: [], images: [], paths: 0, boxes: [], bad: 0, chars: 0, turned: false, w: 1, h: 1 }; }));      // eine kaputte Seite kostet nicht das ganze Buch
+      photos += photoWork(pages[i]);
+      part = Math.max(part, (0.88 * (i + 1)) / n / (1 + photos / (i + 1)));       // je mehr Fotos, desto kleiner der Anteil des Lesens
+      progress(i + 1, n, "lesen", pages[i], part);
     }
     if (damaged === n) throw new ConvertError("broken", "The file is damaged.");
     sortPages(pages);
     const letters = pages.flatMap((p) => p.lines).slice(0, 2000).map((l) => l.text).join("").match(/\p{L}/gu) || [], rtl = letters.filter((c) => /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(c)).length > 0.5 * letters.length;
 
     // 2) Struktur: Absätze, Kapitel, Fußnoten
+    progress(n, n, "umwandeln", null, part);
     const book = structure(pages, await readBookmarks(doc));
 
     // 3) Bilder ausschneiden
@@ -1033,21 +1181,23 @@ export async function convertPdf(pdfjs, data, opts = {}) {
     const addImage = (jpeg) => { const name = `img${String(images.length + 1).padStart(4, "0")}.jpg`; images.push({ name, data: jpeg }); return name; };
     const stats = { pages: n, images: 0, graphicPages: 0, furnitureRemoved: book.stats.furniture, contentsRemoved: book.stats.toc, notes: book.stats.notes, lost: 0, damaged };
     let sheet = null, sheetNo = -1, sheetScale = 1, done = 0, skippedFirst = false;
+    const drawn = (it) => it[0] === "page" || (it[0] === "pic" && !it[1].rows), pics = book.items.filter(drawn).length;
     for (const it of book.items) {
-      progress(Math.min(n, Math.round((++done / book.items.length) * n)), n, "umwandeln");
+      if (drawn(it)) progress(++done, pics, "bilder", null, part + ((1 - part) * (done - 1)) / pics);
       if (it[0] === "page") {
         if (it[1] === 0 && pages[0].coverLike) { skippedFirst = true; continue; }          // die Titelseite wird zum Cover
         const p = pages[it[1]], c = await renderPage(doc, it[1], Math.min(2.4, 1900 / Math.max(p.w, p.h))).catch(() => null);
         if (!c) { stats.lost++; continue; }
-        items.push(["img", addImage(await canvasToJpeg(c, 0.82))]);
-        release(c); stats.graphicPages++;
+        try { items.push(["img", addImage(await canvasToJpeg(c, 0.82))]); stats.graphicPages++; } catch { stats.lost++; }          // kein Speicher mehr für das Bild (Handy): kostet nur dieses Bild, nicht das Buch
+        release(c);
       } else if (it[0] === "pic") {
         const im = it[1], no = pages.findIndex((p) => p.keep.includes(im));
         if (im.rows) {                                                     // läuft die Tabelle auf der nächsten Seite weiter, bleibt es eine (Kopfzeile nur einmal)
           const last = items[items.length - 1], same = last?.[0] === "table" && last[2] === no - 1 && sameTable(last, im);
           if (same) {
             const top = im.head || 1, more = im.rows.slice(String(last[1].slice(0, top)) === String(im.rows.slice(0, top)) ? top : 0), end = last[1][last[1].length - 1];
-            if (more[0] && carriesOn(last[1], more, im)) more.shift().forEach((c, k) => { if (!c?.length || !end[k]) return; if (end[k].length) end[k][end[k].length - 1].merge(c.shift(), pages.vocab); end[k].push(...c); });     // Zeile über den Seitenwechsel
+            let on = false; try { on = more[0] && carriesOn(last[1], more, im); } catch (e) { console.warn("Table row stays on its own:", e); }
+            if (on) more.shift().forEach((c, k) => { if (!c?.length) return; while (k && !end[k]) k--; if (end[k].length) end[k][end[k].length - 1].merge(c.shift(), pages.vocab); end[k].push(...c); });     // Zeile über den Seitenwechsel. Reicht dort eine breitere Zelle bis hierher, gehört der Text zu ihr
             last[1].push(...more); last[2] = no;
           } else items.push(["table", im.rows.slice(), no, im.widths, im.head]);
           continue;
@@ -1055,16 +1205,15 @@ export async function convertPdf(pdfjs, data, opts = {}) {
         if (no !== sheetNo) {                                             // jede Seite nur einmal zeichnen
           if (sheet) release(sheet);
           sheet = null; sheetNo = no;
-          sheetScale = Math.min(2.5, Math.max(1, ...pages[no].keep.map((k) => k.pw / Math.max(1, k.bbox[2] - k.bbox[0]))));
+          sheetScale = Math.min(2.5, Math.sqrt(16e6 / (pages[no].w * pages[no].h)), Math.max(1, ...pages[no].keep.map((k) => k.pw / Math.max(1, k.bbox[2] - k.bbox[0]))));      // iPhones zeichnen höchstens 16,7 Millionen Punkte (Plakate)
           sheet = await renderPage(doc, no, sheetScale).catch(() => null);
         }
         if (!sheet) { stats.lost++; continue; }
         const [x0, y0, x1, y1] = im.bbox.map((v) => Math.round(v * sheetScale)), w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
         const crop = document.createElement("canvas");
         crop.width = w; crop.height = h;
-        crop.getContext("2d").drawImage(sheet, x0, y0, w, h, 0, 0, w, h);
-        items.push(["img", addImage(await canvasToJpeg(crop))]);
-        release(crop); stats.images++;
+        try { crop.getContext("2d").drawImage(sheet, x0, y0, w, h, 0, 0, w, h); items.push(["img", addImage(await canvasToJpeg(crop))]); stats.images++; } catch { stats.lost++; }
+        release(crop);
       } else items.push(it);
     }
     if (sheet) release(sheet);

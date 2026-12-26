@@ -11,6 +11,7 @@
   color-scheme: light;
   --field: #ffd84f;
   --soft: #ffe98f;
+  --softer: #fff1b8;
   --ink: #1a1710;
   --muted: #5c4c14;
   --line: rgba(26, 23, 16, .18);
@@ -30,12 +31,16 @@
   --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --ease: cubic-bezier(.22, .8, .24, 1);
 }
+/* The small viewport height, without the bars of a phone browser. Older browsers (iOS before 15.4, Chrome before 108) only know vh */
+:root { --vh: 1vh; --dvh: 1vh; }
+@supports (height: 1svh) and (height: 1dvh) { :root { --vh: 1svh; --dvh: 1dvh; } }
 /* At night the page is a dark room and the reader's screen is the lamp. */
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --field: #1b1810;
-    --soft: #2f2a1b;
+    --soft: #403a28;
+    --softer: #554d35;
     --ink: #f7f0dc;
     --muted: #b9ae90;
     --line: rgba(247, 240, 220, .2);
@@ -75,40 +80,44 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--soft); color: var(--ink); font-weight: 620; font-size: 1.06rem; line-height: 1.2; text-align: center; text-decoration: none; cursor: pointer;
   transition: transform .16s var(--ease), background-color .16s; }
 .btn.primary { background: var(--btn); color: var(--btn-ink); }
-.btn:active { transform: scale(.97); }
 .link { display: inline-block; min-height: 44px; padding: 10px 0; border: 0; background: none; color: inherit; font-weight: 560; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: .22em; cursor: pointer; }
 #file:focus-visible ~ .words .cta, #file:focus-visible ~ .words #err-choose { outline: 3px solid var(--ink); outline-offset: 3px; }
-@media (hover: hover) { .btn.primary:hover { transform: translateY(-1px); } .btn:not(.primary):hover { background: color-mix(in srgb, var(--soft) 70%, var(--panel)); } }
+@media (hover: hover) { .btn.primary:hover { transform: translateY(-1px); } .btn:not(.primary):hover { background: var(--softer); } }
 
 /* ---------------------------------------------------------------- header */
 
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 1240px; margin: 0 auto;
   padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left)); }
 .mark { font-family: var(--book); font-weight: 700; font-size: 1.12rem; letter-spacing: -.01em; text-decoration: none; white-space: nowrap; }
-.pill { min-height: 44px; max-width: 62vw; padding: 8px 16px; border: 1.5px solid var(--ink); border-radius: 99px; background: none; font-size: .95rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.pill { min-height: 44px; max-width: 62vw; padding: 8px 16px; border: 1.5px solid var(--ink); border-radius: 99px; background: none; font-size: .95rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: transform .16s var(--ease); }
 .pill.set { border-color: var(--line); font-weight: 520; }
 @media (hover: hover) { .pill:hover { background: var(--ink); color: var(--field); } }
+.btn:active, .btn.primary:active, .pill:active { transform: scale(.97); }                      /* after the hover rules, or the main button wouldn't give way */
+.btn, .pill, .link, .tools, .scene { -webkit-user-select: none; user-select: none; }            /* a press that slips must not paint the page blue */
 @media (max-width: 374px) { .bar { gap: 8px; padding-inline: 16px; } .mark { font-size: 1rem; } .pill { padding-inline: 11px; font-size: .84rem; } }
 
 /* ---------------------------------------------------------------- stage */
 
-.stage { display: flex; flex-direction: column; align-items: center; max-width: 1240px; min-height: calc(100svh - 68px); margin: 0 auto; gap: 14px;
+.stage { display: flex; flex-direction: column; align-items: center; max-width: 1240px; min-height: calc(100 * var(--vh) - 68px); margin: 0 auto; gap: 14px;
   padding: 10px max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); position: relative; }
 /* On a phone the words wrap around the reader: headline, reader, button. */
 .words, .pane { display: contents; }
 .pane > * { position: relative; z-index: 3; order: 3; width: 100%; max-width: 480px; }
 .pane > h1, .pane > .lead { order: 1; }
 .scene { order: 2; }
-.lead { color: var(--muted); font-size: 1.06rem; line-height: 1.42; text-wrap: pretty; overflow-wrap: anywhere; }
+.lead { color: var(--muted); font-size: 1.06rem; line-height: 1.42; text-wrap: pretty; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .hint { color: var(--muted); font-size: .95rem; line-height: 1.4; text-wrap: pretty; }
 .hint.after { text-align: center; }
 .mouse { display: none; }
 .cta { margin-top: auto; }
 [data-pane="idle"] .cta { position: sticky; bottom: max(16px, env(safe-area-inset-bottom)); }      /* in reach on the smallest phones, too */
+@media (max-width: 559px) and (max-height: 600px) { [data-pane="idle"] .cta { box-shadow: 0 0 12px 12px var(--field), 0 32px 0 12px var(--field); } }      /* there it lies on the reader, so the reader fades out behind it */
+@media (max-width: 374px) { h1 { font-size: 2rem; } .stage { padding-inline: 16px; } }             /* the headline keeps its two lines and stands under the name */
 
 [data-state="done"] .scene, [data-state="work"] .scene, [data-state="error"] .scene { order: 0; }
 [data-state="work"] .pane > *, [data-state="error"] .pane > * { text-align: center; }
 [data-state="work"] .cta { margin-top: 6px; background: none; box-shadow: inset 0 0 0 1.5px var(--line); }
+@media (max-width: 374px) { #work-text { min-height: 2.84em; } }                                  /* its last sentence needs two lines here, and Cancel must not move */
 
 .names { position: relative; display: grid; gap: 2px; margin-top: 2px; padding-inline: 40px; }
 .pen { position: absolute; top: -4px; right: -6px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
@@ -127,29 +136,36 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .actions .btn { flex: 1 1 auto; }
 .actions .primary { flex-grow: 2; }
 #send-hint { text-align: center; }
-#send-hint .link { min-height: 0; padding: 2px 0; }
-[data-state="done"] [data-pane="done"] > * { animation: in .5s var(--ease) backwards .3s; }      /* first the book comes out, then its name, then what to do with it */
-[data-state="done"] [data-pane="done"] > .facts { animation-delay: .38s; }
-[data-state="done"] [data-pane="done"] > .actions { animation-delay: .46s; }
-[data-state="done"] [data-pane="done"] > .actions ~ * { animation-delay: .54s; }
+#send-hint .link, .note .link { min-height: 0; padding: 2px 0; }          /* inside a sentence, or its line stands apart from the others */
+.used .pane > * { animation: in .45s var(--ease) backwards; }                                     /* new words rise into place, only the first page is simply there */
+.used [data-pane="done"] > * { animation-delay: .18s; }                                          /* first the book comes out, then its name, then what to do with it */
+.used [data-pane="done"] > .facts { animation-delay: .26s; }
+.used [data-pane="done"] > .actions { animation-delay: .34s; }
+.used [data-pane="done"] > .actions ~ * { animation-delay: .42s; }
 @keyframes in { from { opacity: 0; transform: translateY(12px); } }
 .note { padding: 12px 16px; border-radius: 14px; background: var(--soft); font-size: .95rem; line-height: 1.42; }
 .again { text-align: center; color: var(--muted); }
 
 /* ---------------------------------------------------------------- the scene: sheet, reader, book */
 
-.scene { --w: min(58vw, 34svh, 300px); display: grid; justify-items: center; gap: 12px; }
+.scene { --w: min(58vw, 34 * var(--vh), 300px); --lift: calc(var(--w) * .1); display: grid; justify-items: center; gap: 12px; }
 .things { position: relative; width: calc(var(--w) * 1.3); padding-top: calc(var(--w) * .1); transition: transform .35s var(--ease); }
-[data-state="work"] .things { transform: translateX(calc(var(--p, 0) * var(--w) * .15)); }          /* the sheet disappears, the reader moves to the middle */
+[data-state="work"] .scene { --in: calc(.34 + var(--p, 0) * .66); }                                /* the reader takes a first bite right away, the rest follows the progress */
+[data-state="work"] .things { transform: translateX(calc(var(--in) * var(--w) * .15)); }           /* the sheet disappears, the reader moves to the middle */
 [data-state="error"] .things { transform: translateX(calc(var(--w) * .15)); }
+@media (prefers-color-scheme: dark) {                                                              /* the light of the lamp on the wall behind it; a border image never makes the page wider */
+  .things::before { content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: var(--w); height: var(--w);
+    border-image: radial-gradient(closest-side, rgba(255, 214, 120, .22), rgba(255, 214, 120, .15) 45%, rgba(255, 214, 120, .05) 72%, rgba(255, 214, 120, 0)) fill 0 / 0 / calc(var(--w) * .65) calc(var(--w) * .75); }
+}
 .device { position: relative; z-index: 2; width: var(--w); padding: calc(var(--w) * .05) calc(var(--w) * .05) calc(var(--w) * .125); border-radius: calc(var(--w) * .06);
   background: linear-gradient(155deg, #47474b, #29292c 38%, #1d1d1f);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09), inset 0 1.5px 1px rgba(255, 255, 255, .28), 0 calc(var(--w) * .1) calc(var(--w) * .17) calc(var(--w) * -.05) rgba(var(--shadow), .6), 0 calc(var(--w) * .015) calc(var(--w) * .03) rgba(var(--shadow), .3);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09), inset 0 1.5px 1px rgba(255, 255, 255, .28), 0 var(--lift) calc(var(--lift) * 1.7) calc(var(--lift) * -.5) rgba(var(--shadow), .6), 0 calc(var(--w) * .015) calc(var(--w) * .03) rgba(var(--shadow), .3);
   transition: transform .5s var(--ease); }
 .screen { position: relative; aspect-ratio: 3 / 4; overflow: hidden; border-radius: calc(var(--w) * .008); background: var(--screen); color: var(--screen-ink); font-family: var(--book);
   box-shadow: 0 0 0 1px #0c0c0d, inset 0 1px 5px rgba(0, 0, 0, .2); }
 .page { position: absolute; inset: 7% 8% 12%; }
 .intro { display: flex; flex-direction: column; justify-content: center; gap: .55em; font-size: calc(var(--w) * .0625); line-height: 1.42; cursor: pointer; }
+.opening .intro { pointer-events: none; }
 .intro .ch { font-size: 1.5em; font-weight: 600; letter-spacing: -.01em; line-height: 1.1; }
 .riffle { overflow: hidden; font-size: calc(var(--w) * .041); line-height: 1.5; white-space: pre-line; visibility: hidden;
   -webkit-mask-image: linear-gradient(#000 86%, transparent); mask-image: linear-gradient(#000 86%, transparent); }
@@ -163,19 +179,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .zone { position: absolute; inset: 0 auto 0 0; width: 36%; padding: 0; border: 0; background: none; cursor: w-resize; visibility: hidden; }
 .zone.next { inset: 0 0 0 auto; width: 64%; cursor: e-resize; }
 .zone:focus-visible { outline: 3px solid var(--screen-ink); outline-offset: -6px; }
+@media (max-width: 559px) and (max-height: 640px) { .scene { --w: min(58vw, 32 * var(--vh), 300px); } }       /* so it ends above the button on an iPhone mini */
 
 /* the sheet of paper */
 .paper { position: absolute; z-index: 1; top: 0; left: calc(var(--w) * .46); width: calc(var(--w) * .84); aspect-ratio: 1 / 1.414; transform-origin: 30% 100%; overflow: hidden; border-radius: 2px;
   background: var(--paper);
   box-shadow: 0 calc(var(--w) * .03) calc(var(--w) * .08) rgba(var(--shadow), .3);
   transform: translate(0, 0) rotate(9deg); transition: transform .6s var(--ease), opacity .3s; }
-.paper img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: #fff; }
+.paper img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; background: #fff; animation: fade .4s; }
 .print { position: absolute; top: 9.5%; left: 11%; width: 312%; height: 326%; overflow: hidden; transform: scale(.25); transform-origin: 0 0; color: #35322a; font: 400 calc(var(--w) * .0385)/1.36 var(--book); text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
 .print b { display: block; margin: 0 0 1em; font-size: 3em; line-height: 1.1; }
 .print p { text-indent: 1.4em; }
 .tag { position: absolute; top: 5.5%; right: 8%; padding: .18em .5em .14em; border-radius: .22em; background: #d5301f; color: #fff; font: 750 calc(var(--w) * .062)/1.2 var(--ui); letter-spacing: .02em; }
 .drag .paper { transform: translate(2%, -3%) rotate(5deg); }
-[data-state="work"] .paper { transform: translate(calc(var(--p, 0) * -48%), calc(var(--p, 0) * 10%)) rotate(calc(9deg - var(--p, 0) * 9deg)); transition-duration: .35s; }
+[data-state="work"] .paper { transform: translate(calc(var(--in) * -48%), calc(var(--in) * 10%)) rotate(calc(9deg - var(--in) * 9deg)); transition-duration: .35s; }
 [data-state="done"] .paper, [data-state="error"] .paper { transform: translate(-48%, 10%) rotate(0); opacity: 0; }
 [data-state="done"] .paper { top: calc(var(--w) * -.1); }
 [data-state="idle"]:not(.used) .paper { animation: deal .9s var(--ease) backwards .15s; }           /* once on arrival it slides out from behind the reader */
@@ -186,22 +203,28 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .book { position: absolute; z-index: 1; right: 0; bottom: 0; width: calc(var(--w) * .6); }
 .book button { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 2px 5px 5px 2px; }
 .book button:disabled { cursor: default; }
+.book img, .book button::after { transform: var(--tip, none); transform-origin: 50% 100%; transition: transform .25s var(--ease); }      /* only the picture moves: a moving button would slip away from under the pointer at its edges */
+@media (hover: hover) { .book button:not(:disabled):hover { --tip: translateY(-1.5%) rotate(1.2deg); } .scene:has(#cover-btn:hover) .book button { --tip: translateY(-1.5%) rotate(1.2deg); } }      /* the book tips forward when it or its button is pointed at */
+.book button:not(:disabled):active { --tip: scale(.965); }
+.scene:has(#cover-btn:active) .book button { --tip: scale(.965); }      /* on its own: Safari before 15.4 throws away a whole rule with :has in it */
 .book img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px 5px 5px 2px; background: var(--paper);
-  box-shadow: 0 calc(var(--w) * .07) calc(var(--w) * .12) calc(var(--w) * -.03) rgba(var(--shadow), .6), 0 2px 4px rgba(var(--shadow), .35); }
+  box-shadow: 0 var(--lift) calc(var(--lift) * 1.7) calc(var(--lift) * -.5) rgba(var(--shadow), .6), 0 2px 4px rgba(var(--shadow), .35); }
+.book .before { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
 .book button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: linear-gradient(90deg, rgba(255, 255, 255, .28), rgba(0, 0, 0, .16) 2.2%, rgba(255, 255, 255, .16) 4.2%, transparent 7%); }
-[data-state="done"] .scene { --w: min(calc((100vw - 40px) / 1.64), 37svh, 300px); }
-@media (max-width: 599px) and (min-height: 501px) {
+[data-state="done"] .scene { --w: min(calc((100vw - 40px) / 1.64), 37 * var(--vh), 300px); }
+@media (max-width: 599px) and (min-height: 501px), (max-width: 559px) {
   .actions .btn { padding-inline: 18px; }
-  [data-state="done"] .scene { --w: min(calc((100vw - 40px) / 1.64), 29svh, 300px); }
-  [data-state="error"] .scene { --w: min(34vw, 21svh, 200px); }
+  [data-state="done"] .scene { --w: min(calc((100vw - 40px) / 1.64), 29 * var(--vh), 300px); }
+  [data-state="error"] .scene { --w: min(34vw, 21 * var(--vh), 200px); }
 }
+[data-state="done"] .scene { --lift: calc(var(--w) * .04); }                                      /* the finished pair stands on the page: a short shadow, and the buttons below stay clear of it */
 [data-state="done"] .things { width: calc(var(--w) * 1.64); padding-top: 0; }
 [data-state="done"] .book { animation: emerge .7s var(--ease) backwards .12s; }
 @keyframes emerge { from { transform: translateX(-112%); } }
 
 /* what the screen shows in each state */
-body:not([data-state="idle"]) .intro, .drag .intro, .drag .riffle, .drag .view, .drag .still { visibility: hidden; }
+body:not([data-state="idle"]):not(.opening) .intro, .drag .intro, .drag .riffle, .drag .view, .drag .still { visibility: hidden; }
 [data-state="work"]:not(.drag) .riffle, [data-state="done"]:not(.drag) .view, .drag .drop:not(.sorry), [data-state="error"]:not(.drag) .sorry { visibility: visible; }
 [data-state="done"] .zone { visibility: visible; }
 [data-state="done"].no-text .zone { visibility: hidden; }
@@ -215,25 +238,30 @@ body:not([data-state="idle"]) .intro, .drag .intro, .drag .riffle, .drag .view, 
 .flow > * { margin: 0; }
 .flow > [data-neu]:not(:first-child) { break-before: column; }
 .flow p { text-indent: 1.3em; orphans: 1; widows: 1; }
-.flow p.erster, .flow p.li, .flow p.end { text-indent: 0; }
-.flow p.li { padding-left: 1.1em; text-indent: -1.1em; }
-.flow p:is(.zeile, .vers, .mitte, .trenner), .flow blockquote p { text-indent: 0; }
-.flow p.vers { padding-left: 1.3em; text-align: left; }
-.flow p.zeile { text-align: left; }
+.flow p.erster, .flow p.end { text-indent: 0; }
+.flow p:is(.mitte, .trenner), .flow blockquote p { text-indent: 0; }
+.flow p:is(.li, .zeile, .vers) { padding-left: 1.2em; text-indent: -1.2em; text-align: left; }
+.flow p.punkt { text-indent: -.65em; }
+.flow p:is(.zeile, .vers) { -webkit-hyphens: manual; hyphens: manual; }
+.flow p.vers { padding-left: 2.4em; }
 .flow p:is(.mitte, .trenner) { text-align: center; hyphens: manual; }
 .flow p.ab, .flow p.trenner { padding-top: var(--line); }
 .flow p.trenner { padding-bottom: var(--line); }
-.flow p.gross { font-size: 1.25em; line-height: calc(var(--line) * 1.5); }
-.flow p.titel { font-size: 1.6em; line-height: calc(var(--line) * 2); }
+.flow p.gross { padding-left: 0; text-indent: 0; font-size: 1.25em; line-height: calc(var(--line) * 1.5); }
+.flow p.titel { padding-left: 0; text-indent: 0; font-size: 1.6em; line-height: calc(var(--line) * 2); }
 .flow blockquote { margin: 0; padding: calc(var(--line) * .5) 1.2em; font-size: .95em; }
 .flow p.end { padding-top: var(--line); text-align: center; color: var(--screen-muted); }
 .flow :is(h1, h2, h3) { font-family: inherit; text-align: left; hyphens: manual; break-inside: avoid; break-after: avoid; letter-spacing: -.01em; }
 .flow h1 { font-size: 1.5em; line-height: calc(var(--line) * 1.5); padding-bottom: calc(var(--line) * .5); }
+.flow > :not(h1) + h1:not([data-neu]) { padding-top: var(--line); }        /* "The End" right below the text */
 .flow h2 { font-size: 1.22em; line-height: calc(var(--line) * 1.25); padding: calc(var(--line) * .5) 0 calc(var(--line) * .25); }
 .flow h3 { font-size: 1.05em; line-height: var(--line); padding-top: var(--line); }
 .flow h1 + p, .flow h2 + p, .flow h3 + p { text-indent: 0; }
 .flow img { display: block; max-width: 100%; max-height: calc(var(--page-h) - 2px); margin: 0 auto; filter: grayscale(1); mix-blend-mode: multiply; }
 .flow .bild { break-inside: avoid; }
+.flow p.unter:not(.mitte) { text-align: left; }
+.flow p.unter { font-size: .9em; text-indent: 0; padding-bottom: var(--line); }
+.flow p.unter + .ab { padding-top: 0; }
 .flow table { width: 100%; margin: calc(var(--line) * .5) 0; border-collapse: collapse; font-size: .9em; }
 .flow td, .flow th { border: 1px solid var(--screen-muted); padding: .25em .4em; vertical-align: top; text-align: left; font-weight: inherit; }
 .flow td p, .flow th p { text-indent: 0; text-align: left; orphans: 2; widows: 2; }
@@ -243,17 +271,19 @@ body:not([data-state="idle"]) .intro, .drag .intro, .drag .riffle, .drag .view, 
 [data-state="done"] .under { display: grid; grid-template-columns: var(--w) calc(var(--w) * .6); gap: calc(var(--w) * .04); justify-items: center; animation: in .4s var(--ease) backwards .7s; }
 .no-text .under .swap { grid-column: 2; }
 .tools { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 99px; background: var(--soft); }
-.tools button { min-width: 44px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 99px; background: none; font-weight: 600; font-size: .95rem; cursor: pointer; }
+.tools button { min-width: 44px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 99px; background: none; font-weight: 600; font-size: .95rem; cursor: pointer; transition: transform .16s var(--ease); }
+.tools button:active { transform: scale(.92); }
+.tools.swap { padding: 0; }                          /* a single button fills its pill, also under the pointer */
+.tools.swap button { min-height: 46px; padding-inline: 15px; }
 .tools button:disabled { opacity: .35; cursor: default; }
 .tools.off { visibility: hidden; }
 .tools #smaller, .tools #bigger { font-family: var(--book); }
 .tools.swap button { white-space: nowrap; }
-@media (hover: hover) { .tools button:not(:disabled):hover { background: color-mix(in srgb, var(--soft) 55%, var(--panel)); } }
-@media (prefers-color-scheme: dark) { .tools { background: #3a3424; } }
+@media (hover: hover) { .tools button:not(:disabled):hover { background: var(--softer); } }
 
 @media (min-width: 600px) and (max-width: 859px) and (min-height: 840px) {
-  .scene { --w: min(52vw, 38svh, 430px); }
-  [data-state="done"] .scene { --w: min(56vw, 35svh, 400px); }
+  .scene { --w: min(52vw, 38 * var(--vh), 430px); }
+  [data-state="done"] .scene { --w: min(56vw, 35 * var(--vh), 400px); }
 }
 
 /* ---------------------------------------------------------------- wide screens, and phones lying on their side */
@@ -261,12 +291,14 @@ body:not([data-state="idle"]) .intro, .drag .intro, .drag .riffle, .drag .view, 
 @media (min-width: 860px), (min-width: 560px) and (max-height: 500px) {
   .stage { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: clamp(32px, 6vw, 100px); padding-block: 8px 48px; }
   .words { display: block; max-width: 580px; }
+  :where([data-pane="idle"]) h1 { font-size: clamp(2.15rem, 1.2rem + 3.6vw, 4rem); }              /* only the first page speaks up, as wide as the text below it */
   .pane { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 22px; }
   .pane > * { max-width: 100%; }
-  .lead { font-size: 1.22rem; max-width: 30em; }
+  .lead { font-size: 1.17rem; max-width: 30em; text-wrap: balance; }
   .hint.after, #send-hint, .facts, [data-state="work"] .pane > *, [data-state="error"] .pane > *, #title, #author { text-align: left; }
   .pane > .btn { width: auto; }
-  .cta, [data-state="work"] .cta { margin-top: 6px; }
+  .cta, [data-state="work"] .cta, .actions { margin-top: 10px; }                                   /* first what it is, then what to do; the hint belongs to its button */
+  .cta + .hint, .actions + .hint { margin-top: -6px; }
   [data-pane="idle"] .cta { position: relative; bottom: auto; }
   .btn.primary { padding-inline: 34px; }
   .actions { width: auto; }
@@ -275,9 +307,9 @@ body:not([data-state="idle"]) .intro, .drag .intro, .drag .riffle, .drag .view, 
   #author { font-size: 1.22rem; }
   .names { width: 100%; gap: 6px; padding-inline: 0 48px; }
   .pen { top: 6px; right: 0; }
-  @supports (field-sizing: content) { .names { width: fit-content; } #title { width: auto; max-width: 100%; } }
-  .scene { --w: min(30vw, 58svh, 410px); padding-right: calc(var(--w) * .1); }
-  [data-state="done"] .scene { --w: min(27vw, 56svh, 380px); padding-right: 0; }
+  @supports (field-sizing: content) { .names { width: fit-content; } #title { width: auto; max-width: 100%; } #author { field-sizing: content; } }       /* an empty author field is as wide as its words, or it pushes the pen away from a short title */
+  .scene { --w: min(30vw, 58 * var(--vh), 410px); padding-right: calc(var(--w) * .1); }
+  [data-state="done"] .scene { --w: min(27vw, 56 * var(--vh), 380px); padding-right: 0; gap: min(20px, 2.2vh); }
   .scene, [data-state] .scene { order: 0; }
 }
 @media (min-width: 860px) and (max-width: 1279px) { .scene { padding-right: calc(var(--w) * .16); } [data-state="done"] .scene { padding-right: 0; } }
@@ -289,15 +321,18 @@ body:not([data-state="idle"]) .intro, .drag .intro, .drag .riffle, .drag .view, 
   h1 { font-size: 1.9rem; }
   .lead { font-size: 1rem; }
   .pane { gap: 10px; }
+  .cta, [data-state="work"] .cta, .actions { margin-top: 4px; }
+  .cta + .hint, .actions + .hint { margin-top: 0; }
   .btn, .btn.primary { min-height: 48px; padding-inline: 20px; font-size: 1rem; }
-  .scene { --w: min(30vw, 62svh); }
-  [data-state="done"] .scene { --w: min(27vw, 58svh); }
+  .scene { --w: min(30vw, 62 * var(--vh)); }
+  [data-state="done"] .scene { --w: min(27vw, 58 * var(--vh)); gap: 12px; }
 }
 @media (min-width: 1600px) and (min-height: 900px) {
   html { font-size: 118%; }
   .bar, .stage { max-width: 1480px; }
-  .scene { --w: min(26vw, 54svh, 500px); }
-  [data-state="done"] .scene { --w: min(24vw, 52svh, 460px); }
+  .words { max-width: 680px; }
+  .scene { --w: min(26vw, 54 * var(--vh), 500px); }
+  [data-state="done"] .scene { --w: min(24vw, 52 * var(--vh), 460px); }
 }
 
 /* ---------------------------------------------------------------- help */
@@ -314,32 +349,53 @@ details p { max-width: 62ch; padding-bottom: 14px; color: var(--panel-muted); }
 details p b { color: var(--panel-ink); }
 .help footer { padding-top: 40px; color: var(--panel-muted); font-size: .9rem; line-height: 1.7; }
 @media (min-width: 860px) {
-  .help { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 780px); justify-content: center; gap: 0 40px; padding-inline: 40px; }
+  .help { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 780px); justify-content: center; align-items: baseline; gap: 0 40px; padding-inline: 40px; }   /* heading and first question on one line */
   .help > * { width: 100%; margin: 0; }
-  .qa { border-top: 0; margin-top: -12px; }
+  .qa { border-top: 0; }
   .help footer { grid-column: 2; }
 }
 
 /* ---------------------------------------------------------------- phones, in-app browsers */
 
-@media (max-width: 859px) and (min-height: 501px), (max-width: 559px) {                              /* the buttons stay in sight, whatever is above them */
+@media (min-width: 560px) and (max-height: 500px) {                                                 /* phones lying on their side */
+  [data-pane="done"] { display: flex; flex-direction: column; align-items: flex-start; }           /* in a grid the buttons could not stick */
+  [data-pane="done"] .actions { width: 100%; }
+  .actions .btn { padding-inline: 16px; }                                                          /* so that both fit side by side */
+}
+@media (max-width: 859px), (max-height: 500px) {                                                     /* the buttons stay in sight, whatever is above them */
   [data-pane="done"] .actions { position: sticky; bottom: max(12px, env(safe-area-inset-bottom)); }
   [data-pane="done"] .actions::before { content: ""; position: absolute; z-index: -1; inset: -16px -20px -40px; background: linear-gradient(transparent, var(--field) 16px); pointer-events: none; }
 }
-@media (max-width: 559px) and (max-height: 600px) { [data-state="done"] .stage { gap: 10px; } }
+@media (min-width: 560px) and (max-height: 500px) {                                                 /* it ends softly with its column, or a hard edge shows in the shadow (at night: in the light) of the reader beside it */
+  [data-pane="done"] .actions::before { right: 0; -webkit-mask-image: linear-gradient(90deg, #000 80%, transparent); mask-image: linear-gradient(90deg, #000 80%, transparent); }
+}
+@media (max-width: 559px) and (max-height: 760px) {                                                 /* iPhones in Safari: the book, both buttons and what comes next, all without scrolling */
+  .bar { padding-bottom: 6px; }
+  .stage { min-height: calc(100 * var(--vh) - 62px); }                                                      /* the header takes 6 px less here, or a white line shows below the stage */
+  [data-state="done"] .stage { gap: 10px; padding-top: 2px; }
+  [data-state="done"] .scene { gap: 10px; }
+  .names:has(#edit[hidden]) { padding-inline: 0; }                                                 /* an EPUB has no pen, so its title may use the whole line */
+}
+@media (max-width: 559px) and (max-height: 640px) {                                                 /* iPhone SE and mini, or larger display text */
+  [data-state="done"] .scene { --w: min(calc((100vw - 40px) / 1.64), max(27 * var(--vh), 140px)); gap: 8px; }
+  [data-state="done"] .under { display: flex; gap: 8px; }                                          /* the two pills are wider than reader and book here, so side by side instead of below them */
+  .tools button { padding-inline: 10px; font-size: .9rem; }
+}
 @media (max-width: 380px) { .actions .btn { padding-inline: 14px; } }
 @media (max-width: 340px) { .actions .btn { padding-inline: 10px; font-size: 1rem; } }
 .inapp { margin: 0 max(20px, env(safe-area-inset-right)) 6px max(20px, env(safe-area-inset-left)); padding: 16px 18px 8px; border-radius: 18px; background: var(--soft); text-align: center; }
+@media (max-width: 374px) { .inapp { margin-inline: 16px; } }                                       /* in line with header and stage */
 .inapp .btn { width: 100%; margin-top: 12px; }
 .inapp:not([hidden]) ~ .stage [data-pane="idle"] .cta { position: static; background: var(--soft); color: var(--ink); }
 .inapp.nudge { animation: look 1.6s var(--ease); }
 #err-next, #err-text, #again { overflow-wrap: anywhere; }
+#err-next, #again { text-wrap: balance; }                /* or "(2 waiting)" breaks in the middle */
 .unlock { display: flex; gap: 10px; }
 .unlock input { flex: 1; min-width: 0; min-height: 54px; padding: 0 16px; border: 2px solid var(--ink); border-radius: 16px; background: var(--panel); color: var(--panel-ink); font-size: 17px; }
 
 /* ---------------------------------------------------------------- dialogs */
 
-dialog { width: 100%; max-width: 100%; max-height: 94dvh; margin: auto auto 0; padding: 26px max(22px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left)); overflow: auto; overscroll-behavior: contain;
+dialog { width: 100%; max-width: 100%; max-height: calc(94 * var(--dvh)); margin: auto auto 0; padding: 26px max(22px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left)); overflow: auto; overscroll-behavior: contain;
   border: 0; border-radius: 26px 26px 0 0; background: var(--panel); color: var(--panel-ink); }
 dialog::backdrop { background: rgba(26, 23, 16, .5); }
 @media (prefers-color-scheme: dark) { dialog { --soft: #4a4330; } }
@@ -364,7 +420,7 @@ dialog .btn.primary { background: var(--btn); }
 .steps p { margin: 0 0 6px; color: inherit; }
 .steps p:last-child { margin: 0; }
 .steps .btn { width: 100%; margin-top: 8px; }
-.steps small span { display: block; }
+.steps small span { display: inline-block; }
 .known .steps li:not(:last-child), .known .steps li::before, .known .new, form:not(.known) .old { display: none; }
 .known .steps li { padding-left: 0; }
 .steps select { min-height: 32px; padding: 0 2px; border: 0; border-bottom: 1.5px solid currentColor; border-radius: 0; background: var(--panel); color: var(--panel-ink); font-weight: 600; font-size: 16px; }
@@ -382,6 +438,9 @@ mark { padding: 0 .3em; border-radius: .25em; background: #ffd84f; color: #1a171
 .bad:empty { display: none; }
 #kindle-save { width: 100%; margin-top: 18px; }
 #kindle-form .link { width: 100%; text-align: center; font-size: .95rem; }
+.got { display: flex; align-items: center; gap: 16px; margin-top: 16px; }
+.got img { flex: none; width: 46px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 2px 4px 4px 2px; box-shadow: 0 5px 10px -3px rgba(26, 23, 16, .5), 0 1px 2px rgba(26, 23, 16, .35); }
+.got b { display: inline-block; width: 100%; font-size: 1.12rem; line-height: 1.3; }        /* a line of its own, but still one sentence when it is read out */
 .ways { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 20px; }
 .ways section { padding: 18px; border: 1.5px solid var(--panel-line); border-radius: 18px; }
 .ways h3 { margin: 0; font-size: 1.12rem; line-height: 1.25; }
@@ -392,6 +451,9 @@ mark { padding: 0 .3em; border-radius: .25em; background: #ffd84f; color: #1a171
 .ways .field input { min-height: 46px; padding: 0 6px 0 12px; font-size: 1rem; text-overflow: ellipsis; }
 .ways .field input + button { display: block; min-width: 76px; padding: 0 12px; border-left: 1.5px solid var(--panel-line); }
 .fine { font-size: .95rem; text-wrap: balance; }
+.sent { display: grid; gap: 12px 20px; align-items: center; margin-top: 20px; scroll-margin-bottom: 20px; }
+.sent p { margin: 0; color: var(--panel-ink); font-weight: 560; }
+.sent .btn { min-height: 48px; }
 @media (min-width: 640px) {
   dialog { width: 520px; margin: auto; padding: 32px; border-radius: 26px; }
   #send-dialog { width: min(760px, 94vw); }
@@ -400,12 +462,44 @@ mark { padding: 0 .3em; border-radius: .25em; background: #ffd84f; color: #1a171
   .one .ways { grid-template-columns: 1fr; }
   .ways section { display: flex; flex-direction: column; align-items: start; }
   .ways section p { flex: 1; }
+  .sent { grid-template-columns: 1fr auto; }
 }
+@media (min-width: 640px) and (max-height: 500px) {      /* zoomed in: the dark button has to stay in sight */
+  #send-dialog { padding-block: 18px; }
+  #send-dialog h2 { font-size: 1.45rem; }
+  #send-dialog .x { top: 8px; }
+  .got { margin-top: 8px; }
+  .got img { width: 34px; }
+  .ways { margin-top: 12px; }
+  .ways section { padding: 12px 16px; }
+  .ways p { margin: 4px 0 10px; }
+}
+/* Phones: the whole way to the Kindle email on one screen, from the Amazon button to Save. */
+@media (max-width: 639px) {
+  dialog { max-height: calc(100 * var(--dvh) - 14px); padding-top: 22px; }
+  dialog h2 { padding-right: 40px; font-size: 1.55rem; }
+  .x { top: 14px; right: 14px; }
+  .steps { gap: 14px; margin-top: 14px; }
+}
+@media (max-width: 374px), (max-width: 639px) and (max-height: 640px), (max-height: 500px) {      /* iPhone SE and mini, larger display text, phones lying on their side */
+  dialog { padding-top: 18px; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+  dialog h2 { font-size: 1.46rem; }
+  .x { top: 9px; }
+  dialog p { margin-top: 6px; line-height: 1.4; }
+  dialog .btn { min-height: 48px; }
+  .steps { gap: 12px; margin-top: 12px; font-size: 1rem; }
+  .steps li { padding-left: 36px; line-height: 1.36; }
+  .steps p { margin: 0 0 4px; line-height: inherit; }
+  .steps small { margin-top: 4px; }
+  .field input { min-height: 46px; }
+  #kindle-save { margin-top: 12px; }
+}
+@media (max-width: 374px) { dialog { padding-inline: 18px; } dialog h2 { font-size: 1.4rem; } .steps li { padding-left: 34px; } }
 
 #toast { position: fixed; z-index: 9; left: 50%; top: max(12px, env(safe-area-inset-top)); width: max-content; max-width: min(92vw, 440px); margin: 0; padding: 13px 20px; border-radius: 16px; background: #fff; color: #1a1710; box-shadow: 0 10px 30px rgba(0, 0, 0, .28);
-  font-weight: 560; line-height: 1.35; text-align: center; overflow-wrap: anywhere; opacity: 0; transform: translate(-50%, -16px); pointer-events: none; transition: opacity .2s, transform .3s var(--ease); }
+  font-weight: 560; line-height: 1.35; text-align: center; text-wrap: balance; overflow-wrap: anywhere; opacity: 0; transform: translate(-50%, -16px); pointer-events: none; transition: opacity .2s, transform .3s var(--ease); }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
-@media (max-width: 859px) { #toast { top: calc(max(12px, env(safe-area-inset-top)) + 58px); } }       /* below the header, so the Kindle address stays readable */
+@media (max-width: 859px) { #toast { top: calc(max(12px, env(safe-area-inset-top)) + 58px); } #send-hint { scroll-margin-bottom: 14px; } }       /* below the header, so the Kindle address stays readable; what comes after sending keeps clear of the lower edge */
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

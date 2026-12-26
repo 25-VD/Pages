@@ -1,14 +1,14 @@
 // app.js – the whole flow: pick a file → make the book → send it or download it.
 // pdf.js is loaded in the background, so buttons work before it has arrived.
-import { convertPdf, ConvertError } from "./converter.js?v=11";
-import { buildEpub, previewHtml } from "./epub.js?v=11";
-import { inspectEpub, EpubError } from "./epubin.js?v=11";
-import { Reader } from "./reader.js?v=11";
-import { drawCover, firstDesign, fontsReady, jpegBytes, DESIGN_COUNT } from "./cover.js?v=11";
-import { pickTitle, pickAuthor } from "./title.js?v=11";
-import { STORES, guessStore, prefsUrl, uploadUrl, labels } from "./amazon.js?v=11";
+import { convertPdf, ConvertError } from "./converter.js?v=12";
+import { buildEpub, previewHtml } from "./epub.js?v=12";
+import { inspectEpub, EpubError } from "./epubin.js?v=12";
+import { Reader } from "./reader.js?v=12";
+import { drawCover, firstDesign, fontsReady, jpegBytes, DESIGN_COUNT } from "./cover.js?v=12";
+import { pickTitle, pickAuthor } from "./title.js?v=12";
+import { STORES, guessStore, prefsUrl, uploadUrl, labels } from "./amazon.js?v=12";
 
-export const APP_VERSION = "11";
+export const APP_VERSION = "12";
 window.__appVersion = APP_VERSION;                       // index.html checks this (stale offline copy?)
 
 const base = new URL(".", import.meta.url);
@@ -18,9 +18,9 @@ function loadPdfjs() {
   if (pdfjs) return pdfjs;
   const again = tries++ ? `&try=${tries}` : "";          // browsers remember a failed import, so ask under a new address
   pdfjs = (async () => {
-    await import(`./vendor/pdfjs/polyfills.mjs?v=11${again}`);   // must come before pdf.js (older Safari)
+    await import(`./vendor/pdfjs/polyfills.mjs?v=12${again}`);   // must come before pdf.js (older Safari)
     const lib = await import(`./vendor/pdfjs/pdf.min.mjs${again.replace("&", "?")}`);
-    lib.GlobalWorkerOptions.workerSrc = url(`vendor/pdfjs/pdf.worker.entry.mjs?v=11${again}`);
+    lib.GlobalWorkerOptions.workerSrc = url(`vendor/pdfjs/pdf.worker.entry.mjs?v=12${again}`);
     return lib;
   })();
   pdfjs.catch(() => { pdfjs = null; });
@@ -50,9 +50,11 @@ const store = {
 // ---------------------------------------------------------------- toast
 
 let toastTimer;
-function toast(text, ms = 4200) {
-  const open = document.querySelector("dialog[open]");
+/** On phones a message lies over the reader. One that is about the text there stands below the given element instead. */
+function toast(text, ms = 4200, below = null) {
+  const open = document.querySelector("dialog[open]"), y = below ? below.getBoundingClientRect().bottom + 10 : 0;
   (open || body).append($("toast"));                     // an open dialog covers everything outside it
+  $("toast").style.top = y && innerWidth < 860 && y + 80 < innerHeight ? `${y}px` : "";
   $("toast").textContent = text;
   $("toast").classList.add("on");
   clearTimeout(toastTimer);
@@ -93,8 +95,7 @@ function refreshStore() {
   const l = labels(amazon);
   document.querySelectorAll(".amazon-prefs").forEach((e) => { e.href = prefsUrl(amazon); });
   document.querySelectorAll(".amazon-upload").forEach((e) => { e.href = uploadUrl(amazon); });
-  document.querySelectorAll(".lbl-section").forEach((e) => { e.textContent = l.section; });
-  document.querySelectorAll(".lbl-approved").forEach((e) => { e.textContent = l.approved; });
+  for (const k of ["tab", "section", "approved"]) document.querySelectorAll(`.lbl-${k}`).forEach((e) => { e.textContent = l[k]; e.lang = l.lang; });
   $("store").style.width = `${amazon.length + 2.5}ch`;
 }
 $("store").append(...STORES.map((s) => new Option(s, s, false, s === amazon)));
@@ -112,23 +113,34 @@ function openKindle(then = null) {
   weighKindleButtons();
   openDialog($("kindle-dialog"));
 }
+/** What was typed, as an address: "mailto:", brackets and spaces around the @ don't matter, and a name like anna_x7 gets the rest of its ending.
+ *  Without an @ only names with an underscore, the way Amazon makes them. "anna_x7kindle.com" has lost its @, so that one is asked about. */
+function typedAddress() {
+  const t = $("kindle").value.trim().replace(/^(mailto:|[<("'„“])+|[>)"'”“.,;:]+$/gi, "").replace(/\s*@\s*/, "@"), [name, ...end] = t.split("@");
+  const clear = end.length || (/_/.test(name) && !/kindle|\.[a-z]{2,3}$/i.test(name));
+  return clear && /^[\w.%+-]+$/.test(name) && "kindle.com".startsWith(end.join("@").toLowerCase()) ? `${name}@kindle.com` : t;
+}
 function weighKindleButtons() {                          // the next sensible step is the dark button
-  const ready = KINDLE.test($("kindle").value);
+  const typed = typedAddress(), ready = !!typed && KINDLE.exec(typed)?.[0] === typed;
   $("kindle-save").textContent = afterSave ? "Save and continue" : "Save";
   $("kindle-save").classList.toggle("primary", ready);
   $("amazon-go").classList.toggle("primary", !ready);
 }
 $("kindle-open").addEventListener("click", () => openKindle());
-$("amazon-go").addEventListener("click", () => { wentToAmazon = true; });
-document.addEventListener("visibilitychange", () => {    // back from Amazon: point at the next step
+$("amazon-go").addEventListener("click", () => { wentToAmazon = true; store.set("atAmazon", Date.now()); });
+$("kindle-dialog").addEventListener("close", () => store.set("atAmazon", ""));
+document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !wentToAmazon || !$("kindle-dialog").open) return;
   wentToAmazon = false;
+  backFromAmazon();
+});
+function backFromAmazon() {                              // point at the next step
   if ($("kindle").value) return;
   const f = $("kindle").closest(".field");
   f.classList.remove("nudge"); void f.offsetWidth; f.classList.add("nudge");
   f.scrollIntoView({ block: "center", behavior: "smooth" });
   if (!IS_TOUCH) $("kindle").focus();
-});
+}
 $("kindle").addEventListener("input", () => { $("kindle-err").textContent = ""; weighKindleButtons(); });
 $("kindle").addEventListener("paste", (e) => {           // keep only the address from a longer copied text
   const m = KINDLE.exec(e.clipboardData?.getData("text") || "");
@@ -140,12 +152,12 @@ $("paste").addEventListener("click", async () => {
     const text = await navigator.clipboard.readText(), m = KINDLE.exec(text);
     if (m) $("kindle").value = m[0];
     $("kindle").dispatchEvent(new Event("input"));
-    if (!m) $("kindle-err").textContent = "There’s no Kindle address on your clipboard yet. It ends in @kindle.com.";
+    if (!m) $("kindle-err").textContent = "There’s no Kindle address to paste yet. Copy it on Amazon’s page first, or look on your Kindle under Settings, Your Account.";
   } catch { $("kindle").focus(); }
 });
 $("kindle-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  const typed = $("kindle").value.trim().replace(/^[<("'„“]+|[>)"'”“.,;:]+$/g, ""), m = KINDLE.exec(typed);
+  const typed = typedAddress(), m = KINDLE.exec(typed);
   if ((typed || !address()) && m?.[0] !== typed) {
     $("kindle-err").textContent = /\s/.test(typed) ? "There’s a space in it. A Kindle address has none, it looks like name_a1b2c3@kindle.com." : /@/.test(typed) ? "That’s not a Kindle address. It has to end in @kindle.com." : "Something is missing. A Kindle address looks like name_a1b2c3@kindle.com.";
     $("kindle").focus();
@@ -193,7 +205,7 @@ document.querySelectorAll("dialog").forEach((d) => {
 // ---------------------------------------------------------------- stage
 
 const reader = new Reader($("view"), () => refreshReader());
-let job = null, queue = [], several = false, runs = 0;
+let job = null, queue = [], several = 0, runs = 0;       // several: how many files were given at once
 
 let awake = null;
 async function keepAwake(on) {                           // a phone that locks itself would stop the work
@@ -206,10 +218,24 @@ async function keepAwake(on) {                           // a phone that locks i
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && body.dataset.state === "work") keepAwake(true); });
 
+/** The reader glides to its place in the next state, sheet and book travel with it. */
+function glide(change) {
+  const things = document.querySelector(".things"), dev = things.querySelector(".device"), a = dev.getBoundingClientRect();
+  things.style.transition = "none";                      // or b would still contain the shift of the work state
+  change();
+  const b = dev.getBoundingClientRect();
+  things.style.transition = "";
+  if (!calm.matches && a.width) things.animate([
+    { transformOrigin: "0 0", transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${a.width / b.width})` },
+    { transformOrigin: "0 0", transform: "none" }], { duration: 560, easing: "cubic-bezier(.22,.8,.24,1)" });
+}
+
 function go(state) {
   body.dataset.state = state;
+  if (state !== "work") body.classList.remove("opening");
   if (state !== "idle") body.classList.add("used");       // the sheet is dealt once, not again after Cancel
   keepAwake(state === "work");
+  if (state === "work") $("work-title").textContent = several > 1 ? `Making book ${several - queue.length} of ${several}` : "Making your book";
   document.title = state === "work" ? "Working… PDF to Kindle" : state === "done" ? `Ready: ${job.title}` : "PDF to Kindle";
   document.querySelectorAll(".pane").forEach((p) => { p.hidden = p.dataset.pane !== state; });
   $("tools").hidden = state !== "done" || !job?.hasText;
@@ -240,7 +266,7 @@ function refreshReader() {
 $("prev").addEventListener("click", () => reader.turn(-1));
 $("next").addEventListener("click", () => reader.turn(1));
 let told = false;
-const tell = () => { if (!told) toast("Only the preview changes. On your Kindle, tap Aa to set size and font.", 6000); told = true; };
+const tell = () => { if (!told) toast("Only the preview changes. On your Kindle, tap Aa to set size and font.", 6000, $("tools")); told = true; };
 $("smaller").addEventListener("click", () => { reader.grow(-1); tell(); });
 $("bigger").addEventListener("click", () => { reader.grow(1); tell(); });
 $("face").addEventListener("click", () => {
@@ -277,13 +303,21 @@ document.addEventListener("paste", (e) => {
 {
   let depth = 0;
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-  addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; body.classList.add("drag"); });
-  addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
-  addEventListener("dragleave", (e) => { if (hasFiles(e) && --depth <= 0) { depth = 0; body.classList.remove("drag"); } });
+  const over = (yes) => { depth = yes ? Math.max(depth, 1) : 0; body.classList.toggle("drag", yes); };
+  addEventListener("dragenter", (e) => { if (hasFiles(e)) { e.preventDefault(); depth++; over(true); } });
+  addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!depth) over(true); } });
+  addEventListener("dragleave", (e) => { if (hasFiles(e) && --depth <= 0) over(false); });
+  addEventListener("pointermove", () => { if (depth) over(false); });    // a drag can end without a word, and the reader would go on asking. The mouse only moves again after it
+  addEventListener("dragstart", (e) => { if (e.target.tagName === "IMG") e.preventDefault(); });      // a browser passes the cover on as a file, and the reader would ask for it
   addEventListener("drop", (e) => {
     if (!hasFiles(e)) return;
-    e.preventDefault(); depth = 0; body.classList.remove("drag");
-    take([...e.dataTransfer.files]);
+    e.preventDefault(); over(false);
+    const files = [...e.dataTransfer.files], [f] = files;
+    if (files.length === 1 && body.dataset.state === "done" && isEpub(f) && f.size === job.saved?.size) {   // the book we saved, meant for Amazon's page
+      if (!document.querySelector("dialog[open]")) openSend(currentFile());
+      return toast("That’s your finished book. It goes on Amazon’s page, not here.", 7000);
+    }
+    take(files);
   });
 }
 
@@ -295,8 +329,10 @@ function take(files) {
     clearJob();
     return fail(new ConvertError("type", files[0]?.name || ""));
   }
-  queue = good.slice(1); several = good.length > 1;
+  queue = good.slice(1); several = good.length;
   run(good[0]);
+  const bad = files.filter((f) => !good.includes(f));
+  if (bad.length) toast(bad.length > 1 ? `Skipped ${bad.length} files that aren’t PDFs or EPUBs.` : `Skipped ${short(bad[0].name)}. It’s not a PDF or EPUB.`, 5000);
 }
 
 function clearJob() {
@@ -304,6 +340,7 @@ function clearJob() {
   job?.urls.forEach((u) => URL.revokeObjectURL(u));
   job = null;
   reader.set([], "");
+  $("toast").classList.remove("on");                     // it spoke about the file before
   $("riffle").textContent = "";
   $("still").hidden = true; $("still").removeAttribute("src");
   $("paper-img").hidden = true; $("paper-img").removeAttribute("src");
@@ -317,10 +354,11 @@ async function run(file, password = "") {
   const me = ++runs;
   job = { file, kind: isEpub(file) ? "epub" : "pdf", abort: new AbortController(), urls: [], hasText: false, coverUrl: "", password };
   setProgress(0);
-  $("work-text").textContent = file.name;
+  $("work-text").textContent = short(file.name);
   $("foot-l").textContent = "Opening"; $("foot-r").textContent = "0%";
-  go("work");
-  scrollTo({ top: 0 });
+  body.classList.toggle("opening", !body.classList.contains("used"));      // the first time the reader keeps its page until the first one of the PDF is read: loading can take a few seconds
+  const start = () => { go("work"); scrollTo({ top: 0 }); };
+  if (body.dataset.state === "done") glide(start); else start();
   const moment = wait(calm.matches ? 0 : 1100);          // long enough to see the paper go in
   try {
     if (job.kind === "epub") await openEpub(file, me, moment);
@@ -341,7 +379,7 @@ function flowing(rows) {
 async function openPdf(file, me, moment) {
   const lib = await loadPdfjs().catch((e) => { throw new ConvertError(e instanceof SyntaxError ? "old" : "network", e?.message || ""); });
   const data = new Uint8Array(await file.arrayBuffer());
-  let lastPaint = 0, target = 0, pages = 0;
+  let lastPaint = 0, lastPhase = "", target = 0, pages = 0;
   const glide = setInterval(() => {                      // progress never jumps, even for tiny files
     if (me !== runs) return clearInterval(glide);
     setProgress(shown + (target - shown) * (calm.matches ? 1 : 0.24));
@@ -356,15 +394,15 @@ async function openPdf(file, me, moment) {
         pages = n;
         if (jpeg) { $("paper-img").src = blobUrl(jpeg, "image/jpeg"); $("paper-img").hidden = false; }
       },
-      onProgress: (i, n, phase, page) => {
+      onProgress: (i, n, phase, page, part = 0) => {
         if (me !== runs) return;
-        target = phase === "lesen" ? (i / n) * 0.88 : 0.88 + (i / n) * 0.12;
+        target = part;
         const now = performance.now();
-        if (now - lastPaint < 90 && i < n) return;
-        lastPaint = now;
-        $("foot-l").textContent = phase === "lesen" ? (i ? `Page ${i} of ${n}` : "Opening") : "Chapters";
-        $("work-text").textContent = phase === "lesen" ? (i ? `Reading page ${i.toLocaleString("en")} of ${n.toLocaleString("en")}` : file.name) : "Putting paragraphs and chapters together";
-        if (page?.lines.length && !(calm.matches && $("riffle").textContent)) $("riffle").textContent = flowing(page.lines.slice(0, 40).map((l) => l.text));
+        if (now - lastPaint < 90 && i < n && phase === lastPhase) return;
+        lastPaint = now; lastPhase = phase;
+        $("foot-l").textContent = phase === "lesen" ? (i ? `Page ${i} of ${n}` : "Opening") : phase === "bilder" ? `Picture ${i} of ${n}` : "Chapters";
+        $("work-text").textContent = phase === "lesen" ? (i ? `Reading page ${i.toLocaleString("en")} of ${n.toLocaleString("en")}` : short(file.name)) : phase === "bilder" ? `Adding picture ${i.toLocaleString("en")} of ${n.toLocaleString("en")}` : "Putting paragraphs and chapters together";
+        if (page?.lines.length && !(calm.matches && $("riffle").textContent)) { body.classList.remove("opening"); $("riffle").textContent = flowing(page.lines.slice(0, 40).map((l) => l.text)); }
       },
     });
     target = 1;
@@ -416,7 +454,13 @@ function dressBook() {                                   // draws the chosen cov
   job.cover = pick === "page" ? job.result.firstPage : jpegBytes(drawCover(pick, job));
   if (job.coverUrl) { URL.revokeObjectURL(job.coverUrl); job.urls = job.urls.filter((u) => u !== job.coverUrl); }
   job.coverUrl = blobUrl(job.cover, "image/jpeg");
-  $("cover").src = job.coverUrl;
+  const img = $("cover");
+  if (body.dataset.state === "done" && img.complete && img.naturalWidth && !calm.matches) {      // the new cover comes up through a still of the old one
+    const old = document.createElement("canvas"), w = old.width = Math.round(img.clientWidth * devicePixelRatio), h = old.height = Math.round(img.clientHeight * devicePixelRatio);
+    old.className = "before"; old.getContext("2d").drawImage(img, 0, 0, w, h);
+    img.after(old); old.animate({ opacity: [1, 0] }, { duration: 260, easing: "ease-out" }).onfinish = () => old.remove();
+  }
+  img.src = job.coverUrl;
 }
 
 function pack() {                                        // builds the EPUB for the current title, author and cover
@@ -443,14 +487,7 @@ function showBook(html, complete, lang) {
   const nodes = html ? previewNodes(html, complete) : [];
   job.hasText = nodes.length > 0;
   body.classList.toggle("no-text", !job.hasText);
-  const things = document.querySelector(".things"), dev = things.querySelector(".device"), a = dev.getBoundingClientRect();
-  things.style.transition = "none";                      // or b would still contain the shift of the work state
-  go("done");
-  const b = dev.getBoundingClientRect();
-  things.style.transition = "";
-  if (!calm.matches && a.width) things.animate([         // the reader glides to its new place, sheet and book travel with it
-    { transformOrigin: "0 0", transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${a.width / b.width})` },
-    { transformOrigin: "0 0", transform: "none" }], { duration: 560, easing: "cubic-bezier(.22,.8,.24,1)" });
+  glide(() => go("done"));
   $("title").value = job.title; $("author").value = job.author;
   const fixed = job.kind === "epub";
   $("title").readOnly = $("author").readOnly = fixed;
@@ -469,7 +506,7 @@ function showBook(html, complete, lang) {
   $("toast").classList.remove("on");
 }
 
-const short = (n) => n.length > 30 ? `${n.slice(0, 16)}…${n.slice(-11)}` : n;
+const short = (n) => n.length > 30 ? `${n.slice(0, 16)}…${n.slice(-11)}` : n;       // one line on every phone, start and ending stay readable
 const nextLabel = () => queue.length ? `Next: ${short(queue[0].name)}${queue.length > 1 ? ` (${queue.length} waiting)` : ""}` : "";
 
 function facts() {
@@ -565,12 +602,12 @@ function canShare(file) {
 
 function refreshHint() {
   if (!job?.out || body.dataset.state !== "done") return;
-  const a = address(), hint = $("send-hint"), size = job.out.size, big = size > MAIL_LIMIT, direct = canShare(job.out) && !(big && !IS_TOUCH);
+  const a = address(), hint = $("send-hint"), size = job.out.size, big = size > MAIL_LIMIT, direct = canShare(job.out) && (IS_TOUCH || (!!a && !big));
   const get = () => { const b = document.createElement("button"); b.type = "button"; b.className = "link"; b.textContent = "Get my Kindle email"; b.addEventListener("click", () => openKindle(() => send(currentFile()))); return b; };
   const strong = (t) => { const b = document.createElement("b"); b.textContent = t; return b; };
   if (direct && big) hint.replaceChildren("Next, choose ", strong("Kindle"), " in the menu.");
   else if (direct && a) hint.replaceChildren("Next, choose ", ...(IS_TOUCH ? [strong("Kindle"), " or "] : []), strong("Mail"), IS_TOUCH ? ". For Mail, your Kindle email is copied, just paste it." : " and paste. Your Kindle email is copied for you.");
-  else if (direct && IS_TOUCH && store.get("way")) hint.replaceChildren("Next, choose ", strong("Kindle"), " in the menu. No Kindle app? ", get());
+  else if (direct && store.get("way")) hint.replaceChildren("Next, choose ", strong("Kindle"), " in the menu. No Kindle app? ", get());
   else if (direct) hint.replaceChildren("First time here? ", get());
   else if (IN_APP) hint.textContent = "This only works in your browser. Tap “Open in my browser” above.";
   else hint.textContent = "Saves the book and shows you the last step.";
@@ -578,12 +615,12 @@ function refreshHint() {
   if (lost) notes.push(`${lost === 1 ? "One picture" : `${lost} pictures`} couldn’t be read and ${lost === 1 ? "is" : "are"} missing in the book.`);
   if (job.result.stats?.damaged) notes.push("This PDF is damaged. At least one page is missing in the book, so check the end before you rely on it.");
   if (job.result.rtl) notes.push("This book runs from right to left, which doesn’t work well here yet. Look through the preview before you send it.");
-  if (job.result.fixedLayout) notes.push("This EPUB has fixed pages, like a picture book. It will arrive, but the type size can’t be changed on the Kindle.");
-  if (job.pictures) notes.push("Pictures, tables and forms can’t reflow, so the type size of these pages can’t be changed on the Kindle.");
-  if (big) notes.push(`This book is ${mb(size)}. Mail apps may turn it into a download link, which Amazon ignores. ${IS_TOUCH ? "Send it with the Kindle app, or" : "Better"} download it and upload it at Amazon (up to 200 MB).`);
+  if (job.result.fixedLayout) notes.push("This EPUB has fixed pages, like a picture book. Its text size can’t be changed on the Kindle.");
+  if (job.pictures) notes.push("The text size in a picture can’t be changed on the Kindle.");
+  if (big) notes.push(`This book is ${mb(size)}, too big for email. ${IS_TOUCH ? "Send it with the Kindle app, or download it and" : "Download it, then"} upload it at Amazon.`);
   $("note").textContent = notes.join(" ");
   if (job.pictures && !job.password) { const b = document.createElement("button"); b.type = "button"; b.className = "link"; b.textContent = "Send the PDF as it is"; b.addEventListener("click", () => send(job.file)); $("note").append(" ", b); }
-  if (big) { const l = document.createElement("a"); l.href = uploadUrl(amazon); l.target = "_blank"; l.rel = "noopener"; l.className = "amazon-upload"; l.textContent = "Open Send to Kindle"; $("note").append(" ", l); }
+  if (big) { const l = document.createElement("a"); l.href = uploadUrl(amazon); l.target = "_blank"; l.rel = "noopener"; l.className = "amazon-upload"; l.textContent = "Open Amazon’s page"; $("note").append(" ", l); }
   $("note").hidden = !notes.length;
 }
 
@@ -591,7 +628,7 @@ let menuAt = -Infinity;                                    // when the share men
 async function share(file) {
   const a = file.size > MAIL_LIMIT ? "" : address(), twice = performance.now() - menuAt < 8000;
   if (!twice) menuAt = performance.now();
-  if (a && !twice) { copy(a); toast("Kindle email copied. Paste it into “To”.", 7000); }   // not awaited: the tap has to reach share()
+  if (a && !twice) { copy(a); toast(`Kindle email copied. In\u00a0${IS_IOS ? "Mail" : "your mail app"}, paste it into “To”.`, 7000); }   // not awaited: the tap has to reach share()
   try {
     await navigator.share({ files: [file] });            // no title: Safari would add it as a second item next to the file
     menuAt = -Infinity;
@@ -607,9 +644,9 @@ async function share(file) {
 }
 
 /** The browser only learns that something was done with the file, not what. So no promise, and the help stays in reach. */
-function sentHint(byMail) {
-  const text = `Sent it? It usually shows up within a few minutes.${byMail ? " Amazon may email you first, to confirm." : ""}`;
-  if (body.dataset.state !== "done") return toast(text, 8000);
+function sentHint(byMail, asked = false) {
+  const text = `${asked ? "" : "Sent it? "}It usually shows up within a few minutes.${byMail ? " Amazon may email you first, to confirm." : ""}`;
+  if (body.dataset.state !== "done") { if (!asked) toast(text, 8000); return; }      // the dialog has just said the same
   const b = document.createElement("button"); b.type = "button"; b.className = "link"; b.textContent = "See why";
   b.addEventListener("click", () => { $("missing").open = true; $("missing").scrollIntoView({ block: "start" }); });
   $("send-hint").replaceChildren(`${text} Nothing there? `, b);
@@ -618,8 +655,7 @@ function sentHint(byMail) {
 
 function send(file) {
   const big = file.size > MAIL_LIMIT;
-  if (!canShare(file) || (big && !IS_TOUCH)) return openSend(file);   // on a Mac the only way from the menu is Mail
-  if (!address() && !IS_TOUCH) return openKindle(() => send(file));
+  if (!canShare(file) || (!IS_TOUCH && (big || !address()))) return openSend(file);   // on a Mac the only way from the menu is Mail, so without an address both ways are shown first
   if (!address() && !store.get("way") && !big) return askWay(file);
   share(file);
 }
@@ -630,12 +666,17 @@ function askWay(file) {
   $("sd-saved").hidden = true;
   showWays([
     ["With the Kindle app", "Is it on this device? Then choose Kindle in the next menu.", [["Open the menu", () => { $("send-dialog").close(); share(file); }, true]]],
-    ["By email", "Works without the app. You need the address of your Kindle.", [["Get my Kindle email", () => { $("send-dialog").close(); openKindle(() => share(file)); }]]],
+    ["By email", "Works without the app. You need your Kindle email.", [["Get my Kindle email", () => { $("send-dialog").close(); openKindle(() => share(file)); }]]],
   ]);
 }
 $("send").addEventListener("click", () => send(currentFile()));
 $("send-original").addEventListener("click", () => send(job.file));
-$("download").addEventListener("click", () => { const f = currentFile(); if (download(f)) toast(`Saved to your downloads: ${f.name}`); });
+$("download").addEventListener("click", () => {
+  const f = currentFile();
+  if (!download(f)) return;
+  if (IS_IOS) toast(navigator.canShare ? "Your book goes to the Files\u00a0app, under Downloads." : "Nothing in your Files\u00a0app? Open this page in Safari and choose the file again.", 8000);   // Safari asks first, so nothing is saved yet, and afterwards it doesn't say where the file is
+  else toast(`Saved to your downloads: ${f.name}`);
+});
 
 function download(file) {
   const a = document.createElement("a"), u = URL.createObjectURL(file);
@@ -655,22 +696,24 @@ function download(file) {
 /** For browsers that can't hand the file over: it's downloaded, and these are the ways from there. */
 function openSend(file, saved = false) {
   const a = address(), subject = encodeURIComponent(job?.title || file.name), own = file === job?.file, big = file.size > MAIL_LIMIT;
-  if (IS_IOS && !navigator.canShare) return toast("This in-app browser can’t send files. Open the page in Safari.", 8000);
+  if (IS_IOS && !navigator.canShare) return toast("Sending doesn’t work here. Open this page in Safari and choose the file again.", 8000);
   if (!saved && !own && job?.saved !== file && !download(file)) return;      // the same book is saved once, not with every tap
   $("sd-title").textContent = "One last step";
   $("sd-saved").hidden = false;
-  $("sd-saved").firstChild.data = own ? "Take the file you already have: " : "Your book is in your downloads: ";
+  $("sd-where").textContent = own ? "Take the file you already have:" : "Your book is in your downloads:";
   $("sd-file").textContent = file.name;
+  $("sd-cover").hidden = own || !job?.coverUrl;            // the cover makes the file name a book
+  if (!$("sd-cover").hidden) $("sd-cover").src = job.coverUrl;
   const ways = [], tooBig = big ? ` At ${mb(file.size)} it’s too big for email.` : "";
   if (IS_ANDROID) ways.push(["Share it to the Kindle app", (own ? "Find it in your Files app, hold your finger on it, then tap Share and Kindle." : "Don’t open it. In your browser’s menu tap Downloads, then the three dots next to the book (or hold your finger on it), Share, and Kindle.") + tooBig, []]);
-  else ways.push(["Drop it on Amazon’s page", `Sign in, drop the file there, done. It shows up on all your Kindles.${tooBig}`, [["Open Send to Kindle", uploadUrl(amazon), true]]]);       // dropping files is for computers
+  else ways.push(["Drop it on Amazon’s page", `Sign in, drop the file there and press Send. It shows up on all your Kindles.${tooBig}`, [["Open Amazon’s page", uploadUrl(amazon), true]]]);       // dropping files is for computers; without that last click on Amazon’s page nothing is sent
   if (!big) ways.push(a
     ? ["Email it to your Kindle", "Attach the file and send it to this address.",
       [["Mail app", `mailto:${a}?subject=${subject}`], ["Gmail", `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(a)}&su=${subject}`]], a]
-    : ["Email it to your Kindle", "For this you need the address of your Kindle.", [["Get my Kindle email", () => { $("send-dialog").close(); openKindle(() => openSend(file, true)); }]]]);
+    : ["Email it to your Kindle", "For this you need your Kindle email.", [["Get my Kindle email", () => { $("send-dialog").close(); openKindle(() => canShare(file) ? share(file) : openSend(file, true)); }]]]);
   showWays(ways);
   const mine = job;                                      // not if another file was dropped meanwhile
-  $("send-dialog").addEventListener("close", () => { if (job === mine && !$("kindle-dialog").open) sentHint(!!a && !big); }, { once: true });
+  $("send-dialog").addEventListener("close", () => { if (job === mine && !$("kindle-dialog").open) sentHint(!!a && !big, !$("sd-sent").hidden); }, { once: true });
 }
 
 function addressField(a) {                               // for GMX, Outlook and everyone else
@@ -688,6 +731,7 @@ function addressField(a) {                               // for GMX, Outlook and
 
 function showWays(ways) {                                // [heading, text, [[label, address or action, main button?]], Kindle email to copy]
   $("sd-fine").hidden = !ways.some((w) => w[3]);
+  $("sd-sent").hidden = true;
   $("send-dialog").classList.toggle("one", ways.length === 1);
   $("ways").replaceChildren(...ways.map(([h, p, links, a]) => {
     const s = document.createElement("section"), h3 = document.createElement("h3"), t = document.createElement("p"), row = document.createElement("div");
@@ -696,7 +740,14 @@ function showWays(ways) {                                // [heading, text, [[la
       const act = typeof to === "function", b = document.createElement(act ? "button" : "a");
       b.className = "btn" + (main ? " primary" : ""); b.textContent = label;
       if (act) { b.type = "button"; b.addEventListener("click", to); }
-      else { b.href = to; if (!to.startsWith("mailto:")) { b.target = "_blank"; b.rel = "noopener"; } }
+      else {
+        b.href = to; if (!to.startsWith("mailto:")) { b.target = "_blank"; b.rel = "noopener"; }
+        b.addEventListener("click", () => {              // whoever comes back from there finds the end of the story, and Done is now the dark button
+          $("ways").querySelectorAll(".primary").forEach((x) => x.classList.remove("primary"));
+          $("sd-sent").hidden = false;
+          $("sd-sent").scrollIntoView({ block: "nearest" });       // zoomed in, it would wait below the edge
+        });
+      }
       row.append(b);
     }
     s.append(h3, t, ...(a ? [addressField(a)] : []), ...(links.length ? [row] : []));
@@ -708,25 +759,26 @@ function showWays(ways) {                                // [heading, text, [[la
 // ---------------------------------------------------------------- when something is wrong with the file
 
 function fail(e) {
-  const code = e instanceof ConvertError || e instanceof EpubError ? e.code : "other";
+  const code = e instanceof ConvertError || e instanceof EpubError ? e.code : /^Not(Readable|Found)Error$/.test(e?.name) ? "unread" : "other";     // unread: the device didn't hand the file over
   const texts = {
-    type: ["That’s not a PDF or EPUB", `Word, Pages and web pages can be saved as PDF first. Then ${IS_TOUCH ? "choose" : "drop"} the PDF here.`],
-    scanned: ["This PDF is a scan", "Its pages are photos, not text, so the type size can’t change. You can still send it as it is and zoom in on the Kindle."],
-    garbled: ["The letters in this PDF are scrambled", "It looks fine on screen, but inside the letters are mixed up. You can still send it as it is and zoom in on the Kindle."],
+    type: ["That’s not a PDF or EPUB", `Word documents and web pages can be saved as PDF first. Then ${IS_TOUCH ? "choose" : "drop"} the PDF here.`],
+    scanned: ["This PDF is a scan", "Its pages are photos, so the text size can’t be changed. You can still send it as it is and zoom in on the Kindle."],
+    garbled: ["The letters in this PDF are scrambled", "It looks fine on screen, but the text inside can’t be read. You can still send it as it is and zoom in on the Kindle."],
     password: ["This PDF is locked", job?.password ? "That password didn’t open it. Try again." : "Type its password to open it. The book you get has no password."],
     broken: ["This file won’t open", "It’s damaged, or not really a PDF or EPUB. Try downloading it again."],
+    unread: ["This file couldn’t be read", "Is it in iCloud or Google Drive? Download it to this device first, then choose it again."],
     "drm-apple": ["This book is copy-protected", "Books from the Apple Book Store only open in Apple Books. They can’t go to a Kindle."],
-    drm: ["This book is copy-protected", "The shop that sold it locked it to its own app. It can’t go to a Kindle."],
+    drm: ["This book is copy-protected", "The shop or library it came from locked it to its own app. It can’t go to a Kindle."],
     old: ["Your browser is too old for this", "Update it, or on an iPhone update iOS, then try again."],
-    network: ["The converter didn’t load", "Check your internet connection, then try again. After the first visit it works offline, too."],
-    other: ["That didn’t work", `Something went wrong while reading this file (${e?.message || e}).`],
+    network: ["Part of this page didn’t load", "Check your internet connection, then try again."],
+    other: ["That didn’t work", job?.kind === "pdf" ? "Something in this PDF got in the way. You can still send it as it is and zoom in on the Kindle." : "Something in this file got in the way. Try downloading it again."],
   };
   const [t, d] = texts[code] || texts.other;
   if (code === "other") console.error(e);
   go("error");
   $("err-title").textContent = t;
-  const still = code === "scanned" || code === "garbled", asIs = still && !job.password, big = asIs && job.file.size > MAIL_LIMIT;
-  $("err-text").textContent = (several && job && code !== "network" && code !== "old" ? `“${job.file.name}”: ` : "") + (still && !asIs ? d.replace(/You can still.*/, "The PDF itself is still locked. Save a copy without the password, then you can send that one as it is.") : d);
+  const still = code === "scanned" || code === "garbled" || (code === "other" && job?.kind === "pdf"), asIs = still && !job.password, big = asIs && job.file.size > MAIL_LIMIT;
+  $("err-text").textContent = (several > 1 && job && code !== "network" && code !== "old" ? `“${short(job.file.name)}”: ` : "") + (still && !asIs ? d.replace(/You can still.*/, "The PDF itself is still locked. Save a copy without the password, then you can send that one as it is.") : d);
   if (big) $("err-text").textContent += ` It’s ${mb(job.file.size)}, too big for email, so ${IS_TOUCH ? "choose Kindle in the menu, or do this on a computer" : "upload it at Amazon"}.`;
   $("send-original").hidden = !asIs;
   $("err-again").hidden = code !== "network";
@@ -769,6 +821,7 @@ if (IN_APP) {
 refreshStore();
 refreshAddress();
 go("idle");
+if (!address() && Date.now() - store.get("atAmazon") < 30 * 60e3) { openKindle(); backFromAmazon(); }   // phones drop this page while Amazon is open and load it afresh on the way back
 if ($("file").files.length) $("file").dispatchEvent(new Event("change"));   // picked while this was still loading
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PDF to Kindle</title>
-  <meta name="description" content="Turn a PDF into a real Kindle book: text that fits the screen, in the size and font you like. Free, no account, and your file never leaves your device.">
+  <meta name="description" content="Turn a PDF into a real Kindle book: text that fits the screen, in the size and font you like. Free, no account, and we never upload your file.">
   <meta name="theme-color" content="#ffd84f" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1b1810" media="(prefers-color-scheme: dark)">
   <meta name="mobile-web-app-capable" content="yes">
@@ -25,20 +25,20 @@
   <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=11">
-  <link rel="modulepreload" href="converter.js?v=11">
-  <link rel="modulepreload" href="layout.js?v=11">
-  <link rel="modulepreload" href="epub.js?v=11">
-  <link rel="modulepreload" href="epubin.js?v=11">
-  <link rel="modulepreload" href="reader.js?v=11">
-  <link rel="modulepreload" href="cover.js?v=11">
-  <link rel="modulepreload" href="title.js?v=11">
-  <link rel="modulepreload" href="amazon.js?v=11">
-  <script type="module" src="app.js?v=11"></script>
+  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="modulepreload" href="converter.js?v=12">
+  <link rel="modulepreload" href="layout.js?v=12">
+  <link rel="modulepreload" href="epub.js?v=12">
+  <link rel="modulepreload" href="epubin.js?v=12">
+  <link rel="modulepreload" href="reader.js?v=12">
+  <link rel="modulepreload" href="cover.js?v=12">
+  <link rel="modulepreload" href="title.js?v=12">
+  <link rel="modulepreload" href="amazon.js?v=12">
+  <script type="module" src="app.js?v=12"></script>
   <script>
     // Did an old or incomplete copy of the program start? Then fetch every part again, once.
     window.addEventListener("load", function () {
-      var WANT = "11", KEY = "fetched-again-for-" + WANT, tried = "1";
+      var WANT = "12", KEY = "fetched-again-for-" + WANT, tried = "1";
       if (window.__appVersion === WANT) return;
       try { tried = sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, "1"); } catch (e) { /* private mode */ }
       if (tried) {
@@ -76,7 +76,7 @@
   <div class="words">
     <section class="pane" data-pane="idle">
       <h1>Turn a PDF into a real Kindle book</h1>
-      <p class="lead">No more pinching and zooming. The text fits the screen, in the size and font you like. Your file never leaves this device.</p>
+      <p class="lead">No more pinching and zooming. The text fits the screen, in the size and font you like. We never upload your file.</p>
       <label class="btn primary cta" for="file">Choose a PDF</label>
       <p class="hint after"><span class="mouse">Or drop it anywhere on this page. </span>EPUBs work too.</p>
     </section>
@@ -164,12 +164,12 @@
     </details>
     <details>
       <summary>Which PDFs work well?</summary>
-      <p>Novels, non-fiction, papers and reports, tables with lines included. Sheet music, forms, comics and pages full of formulas are better left as PDF. Scans are photos of pages, so there is no text in them that could reflow.</p>
+      <p>Novels, non-fiction, papers and reports, tables included. Sheet music, forms, comics and pages full of formulas are better left as PDF. Scans are photos of pages, so there is no text in them to make bigger.</p>
     </details>
     <details id="missing">
       <summary>My book didn’t arrive</summary>
       <p>It can take a few minutes, and the Kindle has to be on Wi-Fi.</p>
-      <p>Sent by email? Look in your own inbox. Amazon may have asked you to confirm the book. Tap the button in that mail within 48 hours, or it won’t come.</p>
+      <p>Sent by email? Look in your own inbox. Amazon may have asked you to confirm the book. Press the button in that mail within 48 hours, or it won’t come.</p>
       <p>No mail from Amazon? It only accepts books from addresses you approved. Check the <a class="amazon-prefs" target="_blank" rel="noopener">list on Amazon</a> under <b class="lbl-section">Personal Document Settings</b>, then send the book again.</p>
       <p>Is the file over 15 MB? Mail apps like to turn those into download links, which Amazon ignores. Use Amazon’s <a class="amazon-upload" target="_blank" rel="noopener">Send to Kindle page</a> instead.</p>
     </details>
@@ -192,14 +192,14 @@
   <form method="dialog" id="kindle-form" novalidate>
     <button class="x" type="button" data-close aria-label="Close"></button>
     <h2 id="kd-title" tabindex="-1">Get your Kindle email</h2>
-    <p class="new">Every Kindle has its own address.</p>
+    <p class="new">Every Kindle has its own email.</p>
     <p class="old">Your books go here. Amazon only takes mail from senders on your <a class="amazon-prefs" target="_blank" rel="noopener">approved list</a>.</p>
     <ol class="steps">
       <li>
-        <p>On Amazon, open <b class="lbl-section">Personal Document Settings</b> and copy the address that ends in <mark>@kindle.com</mark></p>
-        <p>Also add your own email under <b class="lbl-approved">Approved Personal Document E-mail List</b>. Amazon only takes mail from that list.</p>
+        <p>On Amazon, open <b class="lbl-tab">Preferences</b>, then <b class="lbl-section">Personal Document Settings</b>. Copy your Kindle’s <mark>@kindle.com</mark> address.</p>
+        <p>The email you send from has to be on the <b class="lbl-approved">Approved Personal Document E-mail List</b>, or your books won’t arrive.</p>
         <a class="btn primary amazon-prefs" id="amazon-go" target="_blank" rel="noopener">Sign in at Amazon</a>
-        <small>Opens <select id="store" aria-label="Your Amazon store"></select> <span>We never see your password.</span></small>
+        <small>Opens <select id="store" aria-label="Your Amazon store"></select> in a new tab. <span>We never see your password.</span></small>
       </li>
       <li>
         <label for="kindle"><span class="new">Come back and paste it here</span><span class="old">Address</span></label>
@@ -215,9 +215,10 @@
 <dialog id="send-dialog" aria-labelledby="sd-title">
   <button class="x" type="button" data-close aria-label="Close"></button>
   <h2 id="sd-title" tabindex="-1">One last step</h2>
-  <p id="sd-saved">Your book is in your downloads: <b id="sd-file"></b></p>
+  <p class="got" id="sd-saved"><img id="sd-cover" alt="" hidden><span><span id="sd-where"></span> <b id="sd-file"></b></span></p>
   <div class="ways" id="ways"></div>
-  <p class="fine" id="sd-fine" hidden>Amazon may write back and ask you to confirm. Tap the button in that mail, or the book won’t come.</p>
+  <p class="fine" id="sd-fine" hidden>Amazon may write back and ask you to confirm. Press the button in that mail, or the book won’t come.</p>
+  <div class="sent" id="sd-sent" hidden><p>Sent it? It usually shows up within a few minutes.</p><button class="btn primary" type="button" data-close>Done</button></div>
 </dialog>
 
 <p id="toast" role="status" aria-live="polite"></p>

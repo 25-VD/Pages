@@ -6,29 +6,38 @@ const esc = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uf
 const escAttr = (s) => esc(s).replace(/"/g, "&quot;");
 
 // Keine festen Schriftgrößen/-arten: der Kindle soll alles bestimmen.
-const CSS = `p { margin: 0; text-indent: 1.2em; }
-p.erster, p.li { text-indent: 0; }
-p.li { margin: 0.2em 0 0.2em 1.2em; text-indent: -1.2em; }
-p.zeile, p.vers { text-indent: 0; }
-p.vers { margin-left: 5%; }
+// Verse, Anschriften und Listen stehen links: Im Blocksatz des Kindle würden kurze Zeilen auseinandergezogen, und die Lücke nach dem Listenpunkt wäre jedes Mal anders. Was nicht in eine Zeile passt, geht eingerückt weiter. Verse, Adressen und Programmzeilen werden nie getrennt.
+// Überschriften bleiben bei ihrem Text, und eine lange Internetadresse bricht um, statt aus der Seite zu laufen. In Tabellen nicht: Dort verlöre „To-tal“ in einer schmalen Spalte nur den Trennstrich.
+const CSS = `body { word-wrap: break-word; overflow-wrap: break-word; }
+p { margin: 0; text-indent: 1.2em; }
+p.erster { text-indent: 0; }
+p.li, p.zeile, p.vers { margin-left: 1.2em; text-indent: -1.2em; text-align: left; }
+p.li { margin-top: 0.2em; margin-bottom: 0.2em; }
+p.punkt { text-indent: -0.65em; }
+p.zeile, p.vers { -webkit-hyphens: none; hyphens: none; }
+p.vers { margin-left: 2.4em; }
 p.ab { margin-top: 1em; }
+p.unter { font-size: 0.9em; text-indent: 0; text-align: left; margin: 1em 0; page-break-after: avoid; break-after: avoid; }
 p.mitte, p.trenner { text-indent: 0; text-align: center; }
 p.trenner { margin: 1em 0; }
-p.gross { font-size: 1.3em; margin: 0.4em 0; }
-p.titel { font-size: 1.7em; margin: 0.6em 0; }
+p.gross { font-size: 1.3em; margin: 0.4em 0; text-indent: 0; }
+p.titel { font-size: 1.7em; margin: 0.6em 0; text-indent: 0; }
 blockquote { margin: 0.8em 5%; }
 blockquote p { text-indent: 0; }
 blockquote p + p { text-indent: 1.2em; }
+h1, h2, h3 { page-break-after: avoid; break-after: avoid; page-break-inside: avoid; break-inside: avoid; }
 h1 { font-size: 1.6em; margin: 1.2em 0 0.8em; text-align: center; page-break-before: always; }
 h2 { font-size: 1.3em; margin: 1.2em 0 0.6em; text-align: left; }
 h3 { font-size: 1.1em; margin: 1em 0 0.4em; text-align: left; }
 table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 0.9em; }
 table.wide { font-size: 0.7em; }
 table.wide td, table.wide th { padding: 0.2em; }
-td, th { border: 1px solid; padding: 0.25em 0.4em; vertical-align: top; text-align: left; font-weight: normal; }
+td, th { border: 1px solid; padding: 0.25em 0.4em; vertical-align: top; text-align: left; font-weight: normal; word-wrap: normal; overflow-wrap: normal; }
 td p, th p { text-indent: 0; text-align: left; }
-div.bild { text-align: center; margin: 1em 0; text-indent: 0; }
+div.bild { text-align: center; margin: 1em 0 0.4em; text-indent: 0; }
 div.bild img { max-width: 100%; }
+div.bild + p { margin-top: 1em; }
+div.bild + p.unter, table + p.unter { margin-top: 0; page-break-before: avoid; break-before: avoid; page-break-after: auto; break-after: auto; }
 sup { font-size: 0.7em; vertical-align: super; line-height: 0; }
 sub { font-size: 0.7em; vertical-align: sub; line-height: 0; }
 a.fn { text-decoration: none; }
@@ -103,11 +112,14 @@ function renderItems(items, counter, notes, onHeading) {
       onHeading?.(para, headingText(para), counter.h);
       first = true;
     } else {
-      const cls = { li: "li", sep: "trenner", mid: "mitte", line: para.verse ? "vers" : "zeile" }[kind] || (first && kind === "p" ? "erster" : "");
-      // Strophen und Anschriften: Abstand nur vor der ersten Zeile
-      const more = [cls, para.big === 2 ? "titel" : para.big === 1 ? "gross" : "", (kind === "line" && last !== "line" && last && last !== "h") || (para.space && last !== "h") || (kind === "p" && last === "line") ? "ab" : ""].filter(Boolean).join(" ");
+      // Bildunterschrift ("Abb. 3: …" oder eine kurze kursive Zeile direkt unter dem Bild): kleiner und nah am Bild, eine kurze unter seiner Mitte. Danach beginnt der Text neu. Eine sehr lange Einzelzeile (Bilderbuch im Querformat) ist Fließtext, kein Vers
+      const under = /^(p|mid)$/.test(kind) && !!(para.caption || (para.text.length < 90 && /[\p{L}\p{N})]$/u.test(para.text) && para.runs.every((q) => q[1][1]) && /^<div class="bild"/.test(html[html.length - 1])));
+      const cls = under ? (kind === "mid" || para.text.length < 60 ? "unter mitte" : "unter") : { li: /^(?:<[bi]>)*[•●○▪■□◦‣∙♦❖➢✓✔*–—-]\s/.test(content) ? "li punkt" : "li", sep: "trenner", mid: "mitte", line: para.text.length > 90 ? "erster" : para.verse ? "vers" : "zeile" }[kind] || (first && kind === "p" ? "erster" : "");
+      // Abstand davor: Strophen und Anschriften nur vor der ersten Zeile. Nach einer zentrierten Zeile (Verfasser, Erzählerin, Formel) beginnt der Text neu, wie nach einer Überschrift
+      const after = last && last !== "h", gap = (para.space && last !== "h") || (after && (under || (kind === "line" && last !== "line") || (kind === "mid" && /^(p|li)$/.test(last)) || (kind === "p" && (last === "line" || last === "mid"))));
+      const more = [cls, para.big === 2 ? "titel" : para.big === 1 ? "gross" : "", gap ? "ab" : ""].filter(Boolean).join(" ");
       html.push(more ? `<p class="${more}">${content}</p>` : `<p>${content}</p>`);
-      first = kind === "sep" || (kind === "line" && !para.verse);
+      first = under || kind === "sep" || kind === "mid" || (kind === "line" && !para.verse);
     }
     last = kind;
   }
@@ -137,7 +149,7 @@ function splitChapters(items) {
     chapters[chapters.length - 1].push(it);
     size += it[0] === "img" ? 200 : it[0] === "table" ? tableText(it).length : it[0] === "para" && it[1].kind !== "h" ? it[1].text.length : 0;
   }
-  if (!size && chapters.length > 1) chapters.pop();
+  if (!size && chapters.length > 1) chapters[chapters.length - 2].push(...chapters.pop());       // nur noch Überschriften ("ENDE"): kein eigenes Kapitel, aber auch nicht verloren
   return chapters;
 }
 
