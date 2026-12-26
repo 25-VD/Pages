@@ -1,5 +1,5 @@
 // sw.js – Offline-Modus. Die Versionsnummer setzt ../web-version.sh.
-const VERSION = "7";
+const VERSION = "8";
 const CACHE = "pdf2kindle-v" + VERSION;
 const APP = ["styles.css", "app.js", "converter.js", "layout.js", "epub.js", "epubin.js", "reader.js", "cover.js", "title.js", "amazon.js",
   "vendor/pdfjs/polyfills.mjs", "vendor/pdfjs/pdf.worker.entry.mjs"].map((f) => `${f}?v=${VERSION}`);
@@ -19,7 +19,7 @@ self.addEventListener("activate", (e) => {
     .then(() => self.clients.claim()));
 });
 
-/** pdf.js und Schriften ändern sich nie: sofort aus dem Speicher. */
+/** Alles mit ?v=…, pdf.js, Schriften und Symbole gehört fest zu einer Version: sofort aus dem Speicher. */
 async function stored(req) {
   const cache = await caches.open(CACHE), hit = await cache.match(req);
   if (hit) return hit;
@@ -28,19 +28,19 @@ async function stored(req) {
   return res;
 }
 
-/** Seite und App-Dateien: zuerst frisch aus dem Netz. Ohne Netz, oder wenn es sehr schwach ist, aus dem Speicher. */
+/** Die Seite selbst: frisch aus dem Netz. Kommt 2 s lang nichts, aus dem Speicher. Eine neue index.html nie in den alten
+    Speicher legen: Sie passt nur zu ihren eigenen Teilen, und die holt der neue Service Worker beim Einrichten. */
 async function fresh(req) {
-  const cache = await caches.open(CACHE);
-  const net = fetch(req, { cache: "no-cache" }).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; });
+  const cache = await caches.open(CACHE), net = fetch(req, { cache: "no-cache" });
   net.catch(() => {});
   const old = async () => (await cache.match(req)) || (req.mode === "navigate" ? cache.match("index.html") : undefined);
   try {
-    return (await Promise.race([net, new Promise((r) => setTimeout(r, 4000))])) || (await old()) || (await net);
+    return (await Promise.race([net, new Promise((r) => setTimeout(r, 2000))])) || (await old()) || (await net);
   } catch { return (await old()) || Response.error(); }
 }
 
 self.addEventListener("fetch", (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin) return;
-  e.respondWith(/\/(vendor|fonts)\//.test(url.pathname) ? stored(req) : fresh(req));
+  e.respondWith(url.searchParams.has("v") || /\/(vendor|fonts|icons)\//.test(url.pathname) ? stored(req) : fresh(req));
 });

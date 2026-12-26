@@ -53,15 +53,23 @@ hochgeladen.
      installiert ist) oder *Mail*. Die Kindle-Adresse ist dann schon kopiert.
    * Andere Browser können keine EPUBs weitergeben. Dort wird das Buch heruntergeladen, und die Seite
      zeigt den Weg zu Amazons Upload-Seite oder eine fertig adressierte E-Mail.
+   * Für E-Mails sind 15 MB die Grenze. Größere Bücher gehen über die Kindle-App oder Amazons
+     Upload-Seite (bis 200 MB).
 4. **Get my Kindle email** führt zu den Kindle-Einstellungen bei Amazon. Nach dem Anmelden steht die
    Adresse unter *Persönliche Dokumente-Einstellungen*. Sie wird nur im eigenen Browser gespeichert.
+   Wer per E-Mail schickt, trägt dort auch die eigene E-Mail-Adresse als Absender ein. Fragt Amazon
+   danach per E-Mail, ob das Buch wirklich von dir ist, den Knopf darin innerhalb von 48 Stunden
+   antippen, sonst kommt es nicht an.
 
 Was mit einer PDF passiert: Kopfzeilen und Seitenzahlen verschwinden, Absätze, Kapitel und Listen
-werden erkannt (auch bei zwei Spalten), Fußnoten werden verlinkt, Bilder, Diagramme und Tabellen
-ausgeschnitten. EPUBs gehen unverändert durch, bei Bedarf wird ihre Dateistruktur repariert.
-Bücher mit Kopierschutz und gescannte PDFs erkennt die Seite und sagt es.
+werden erkannt (auch bei zwei Spalten), Fußnoten werden verlinkt. Tabellen mit Linien bleiben echte
+Tabellen, Bilder, Diagramme und alle übrigen Tabellen werden ausgeschnitten. Hat eine PDF ein
+Passwort, fragt die Seite danach. EPUBs gehen unverändert durch. Nur wenn etwas fehlt oder kaputt ist,
+woran Amazon hängen bleibt (Sprache, Angabe zum Zeichensatz, tote Links, überflüssige Dateien), wird
+genau das repariert. Bücher mit Kopierschutz und gescannte PDFs erkennt die Seite und sagt es.
 
-Als App: am iPhone *Teilen → Zum Home-Bildschirm*. Danach funktioniert sie auch offline.
+Als App: am iPhone *Teilen → Zum Home-Bildschirm*, unter Android im Menü von Chrome *Zum Startbildschirm
+hinzufügen*. Danach funktioniert sie auch offline.
 
 GitHub Pages: *Settings → Pages → Deploy from a branch → `main` / `/docs`* (Repository muss öffentlich sein).
 Technik: pdf.js 6.4.299 von Mozilla (Apache-2.0) unter `docs/vendor/pdfjs/`, Schrift Literata (OFL)
@@ -69,7 +77,7 @@ unter `docs/fonts/`, sonst keine fremden Bibliotheken und keine Server-Aufrufe. 
 `docs/` die Versionsnummer erhöhen, sonst zeigen Browser noch alte Teile:
 
 ```bash
-./web-version.sh 8
+./web-version.sh 9
 ```
 
 ## Installation von GitHub (auf jedem Mac)

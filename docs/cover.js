@@ -11,7 +11,7 @@ const DESIGNS = [
   { name: "Moon",   bg: "#2146d0", ink: "#fff4dc", shape: "#ff9d7a", draw: moon },
   { name: "Pages",  bg: "#d93a26", ink: "#fff3e0", shape: "#f9b29c", draw: pages },
   { name: "Letter", bg: "#f4efe3", ink: "#1b1914", shape: "#ffd23f", draw: letter },
-  { name: "Tide",   bg: "#ffd23f", ink: "#1b1914", shape: "#1b1914", draw: tide },
+  { name: "Tide",   bg: "#0d5c4e", ink: "#fff4dc", shape: "#ffd23f", draw: tide },
 ];
 export const DESIGN_COUNT = DESIGNS.length;
 

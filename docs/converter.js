@@ -3,7 +3,7 @@
 // entsteht in layout.js.
 // Keine festen Schriftgrößen/-arten: Auf dem Kindle gelten die eigenen Einstellungen.
 
-import { structure, detectLanguage, noteText, normTitle, Para } from "./layout.js?v=7";
+import { structure, detectLanguage, noteText, normTitle, cellLines, Para } from "./layout.js?v=8";
 
 const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ufffd]/g;
 
@@ -57,6 +57,8 @@ function buildLines(frags, pno) {
       else runs.push([f.str, style]);
       x1 = Math.max(x1, f.x + f.w);
     }
+    // LaTeX und Typst schreiben Striche als U+00AD: am Zeilenende eine Silbentrennung, sonst ein Bindestrich
+    runs.forEach((r, i) => { r[0] = r[0].replace(/\u00ad(?=\s*$)/, i === runs.length - 1 ? "\u2010" : "-").replace(/\u00ad/g, "-"); });
     const text = runs.map((r) => r[0]).join("").trim();
     if (text) lines.push({ runs, text, size, page: pno, x0: Math.min(...cur.frags.filter((f) => f.str.trim()).map((f) => f.x)), x1, base });
     cur = null;
@@ -80,6 +82,19 @@ function buildLines(frags, pno) {
 
 // ---------------------------------------------------------------- Seite einlesen
 
+/** Schräge Linie oder große Kurve? Kästen und Tabellenlinien haben nur waagerechte und senkrechte Kanten. */
+function slanted(d, mm) {
+  const w = 0.1 * (mm[2] - mm[0]), h = 0.1 * (mm[3] - mm[1]);
+  let x = 0, y = 0;
+  for (let i = 0; d && i < d.length;) {
+    const step = [2, 2, 6, 4, 0][d[i]] ?? d.length, nx = d[i + step - 1], ny = d[i + step];
+    if (d[i] && step && Math.abs(nx - x) > w && Math.abs(ny - y) > h) return true;
+    if (step) { x = nx; y = ny; }
+    i += step + 1;
+  }
+  return false;
+}
+
 function scanOps(pdfjs, ops, vp) {
   const O = pdfjs.OPS, U = pdfjs.Util;
   const painted = new Set([O.stroke, O.closeStroke, O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]);
@@ -89,40 +104,63 @@ function scanOps(pdfjs, ops, vp) {
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   };
-  let ctm = [1, 0, 0, 1, 0, 0], white = false;
+  // clip: sichtbarer Ausschnitt in Seitenkoordinaten. Webseiten beschneiden Fotos nur damit, die PDF enthält trotzdem das ganze Bild
+  const cut = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  let ctm = [1, 0, 0, 1, 0, 0], white = false, pale = false, clip = [0, 0, vp.width, vp.height], clipNext = false;
+  let ghost = false, seen = 0;                                             // ghost: unsichtbarer Text (Texterkennung über einem Scan), seen: sichtbare Zeichen bisher
   const stack = [], images = [], boxes = [];
   let paths = 0;
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i], args = ops.argsArray[i];
     switch (fn) {
-      case O.save: stack.push([ctm.slice(), white]); break;
-      case O.restore: [ctm, white] = stack.pop() || [ctm, white]; break;
+      case O.save: stack.push([ctm.slice(), white, clip, pale, ghost]); break;
+      case O.restore: [ctm, white, clip, pale, ghost] = stack.pop() || [ctm, white, clip, pale, ghost]; break;
+      case O.setTextRenderingMode: ghost = args[0] === 3 || args[0] === 7; break;
+      case O.showText: if (!ghost) seen += args[0].length; break;
+      case O.clip: case O.eoClip: clipNext = true; break;                       // gilt für den nächsten Pfad
       case O.transform: ctm = U.transform(ctm, args); break;
       case O.paintFormXObjectBegin:
-        stack.push([ctm.slice(), white]);
+        stack.push([ctm.slice(), white, clip, pale, ghost]);
         if (args?.[0]?.length === 6) ctm = U.transform(ctm, args[0]);
+        if (args?.[1]?.length === 4) clip = cut(clip, box(U.transform(vp.transform, ctm), ...args[1]));
         break;
-      case O.paintFormXObjectEnd: [ctm, white] = stack.pop() || [ctm, white]; break;
+      case O.paintFormXObjectEnd: [ctm, white, clip, pale, ghost] = stack.pop() || [ctm, white, clip, pale, ghost]; break;
       case O.setFillRGBColor: white = isWhite(args?.[0]); break;
+      case O.setStrokeRGBColor: pale = isWhite(args?.[0]); break;        // weiße Tabellenlinien sieht niemand
       case O.paintImageXObject:
       case O.paintInlineImageXObject: {
         const pw = fn === O.paintImageXObject ? args[1] : args?.[0]?.width;
         const ph = fn === O.paintImageXObject ? args[2] : args?.[0]?.height;
-        images.push({ bbox: box(U.transform(vp.transform, ctm), 0, 0, 1, 1), pw: pw || 0, ph: ph || 0 });
+        const full = box(U.transform(vp.transform, ctm), 0, 0, 1, 1), b = cut(full, clip), w = b[2] - b[0], h = b[3] - b[1];
+        if (w > 0 && h > 0) images.push({ id: fn === O.paintImageXObject ? String(args[0]) : "", bbox: b, pw: (pw || 0) * w / (full[2] - full[0]), ph: (ph || 0) * h / (full[3] - full[1]), seen });
         break;
       }
       case O.constructPath: {
         paths++;
         const [op, , mm] = args || [];
-        if (!mm || !painted.has(op) || boxes.length > 20000 || (white && (op === O.fill || op === O.eoFill))) break;
+        if (clipNext) { if (mm) clip = cut(clip, box(U.transform(vp.transform, ctm), mm[0], mm[1], mm[2], mm[3])); clipNext = false; }
+        if (!mm || !painted.has(op) || boxes.length > 20000 || (white && (op === O.fill || op === O.eoFill)) || (pale && (op === O.stroke || op === O.closeStroke))) break;
         const b = box(U.transform(vp.transform, ctm), mm[0], mm[1], mm[2], mm[3]);
-        if (b.every(Number.isFinite)) boxes.push(b);
+        if (b.every(Number.isFinite)) boxes.push(slanted(args[1]?.[0], mm) ? [...b, 1] : b);
         break;
       }
       default: break;
     }
   }
+  for (const im of images) im.over = seen - im.seen;                       // sichtbare Zeichen, die auf dem Bild stehen
   return { images, paths, boxes };
+}
+
+/** Webseiten als PDF: Der Browser malt Listenpunkte als kleine Formen. Ohne sie laufen zwei Einträge einer Liste ineinander. */
+function drawnMarks(lines, boxes) {
+  const found = lines.map((l) => [l, boxes.find((b) => {
+    const w = b[2] - b[0], h = b[3] - b[1], y = (b[1] + b[3]) / 2, s = l.size;
+    return w > 0.15 * s && w < 0.6 * s && Math.abs(w - h) < 0.2 * s && b[2] < l.x0 - 0.1 * s && b[0] > l.x0 - 2.4 * s && y < l.base - 0.05 * s && y > l.base - 0.75 * s;
+  })]).filter((f) => f[1] && !/^[•●▪■◦‣∙]/.test(f[0].text)).map(([l, b]) => [l, b, l.x0]);
+  for (const [l, b, x] of found) {
+    if (!found.some(([m, c, z]) => m !== l && Math.abs(z - x) < 1 && Math.abs(c[0] - b[0]) < 1)) continue;            // ein einzelner Fleck ist kein Listenpunkt
+    l.runs.unshift(["• ", [false, false, 0]]); l.text = "• " + l.text; l.x0 = b[0];
+  }
 }
 
 export async function extractPage(pdfjs, doc, pno) {
@@ -143,8 +181,9 @@ export async function extractPage(pdfjs, doc, pno) {
   }
   const lines = buildLines(frags, pno);
   const { images, paths, boxes } = scanOps(pdfjs, ops, vp);
+  drawnMarks(lines, boxes);
   page.cleanup();
-  return { lines, images, paths, boxes, bad, chars: lines.reduce((n, l) => n + l.text.length, 0), turned: turned > upright, w: vp.width || 1, h: vp.height || 1 };
+  return { lines, frags, images, paths, boxes, bad, chars: lines.reduce((n, l) => n + l.text.length, 0), turned: turned > upright, w: vp.width || 1, h: vp.height || 1 };
 }
 
 /** Anteil echter Buchstaben und Ziffern – bei PDFs mit kaputten Schriften kommt nur Zeichensalat heraus. */
@@ -174,6 +213,118 @@ function columnRules(boxes, r, body) {
     at.set(k, e);
   }
   return new Set([...at.values()].filter((e) => e.h > 0.5 * (r[3] - r[1]))).size;
+}
+
+/**
+ * Tabellen mit durchgehenden Linien werden echte Tabellen: Der Text bleibt Text und wächst am Kindle mit. Liefert [{ bbox, rows, widths, head }]:
+ * rows = Zeilen aus Zellen. Zelle = Liste von Absätzen (Para) oder null, wenn die Zelle links davon bis hierher reicht. widths in Prozent, head = Zahl der Kopfzeilen.
+ * Was kein sauberes Gitter ist (Diagramm, Formular, Koordinatensystem), bleibt Sache von figureRegions.
+ */
+export function ruledTables(p, body, pno) {
+  const seg = [];                                                          // v: senkrecht, at: Lage, a–z: Anfang und Ende, area: Kante einer Fläche statt einer Linie
+  for (const b of p.boxes) {
+    const w = b[2] - b[0], h = b[3] - b[1], add = (v, at, area) => seg.push({ v, at, a: b[v ? 1 : 0], z: b[v ? 3 : 2], b, area });
+    if (w * h > 0.8 * p.w * p.h) continue;
+    if (b[4]) seg.push({ slant: true, b });
+    else if (w <= 2.5 && h > 0.6 * body) add(true, (b[0] + b[2]) / 2);
+    else if (h <= 2.5 && w > 6) add(false, (b[1] + b[3]) / 2);
+    else if (w > 6 && h > 0.6 * body) { add(true, b[0], true); add(true, b[2], true); add(false, b[1], true); add(false, b[3], true); }
+  }
+  if (seg.length < 5 || seg.length > 4000) return [];
+  const group = seg.map((_, i) => i), root = (i) => { while (group[i] !== i) i = group[i] = group[group[i]]; return i; };
+  const touch = (a, b, d) => a[0] <= b[2] + d && b[0] <= a[2] + d && a[1] <= b[3] + d && b[1] <= a[3] + d;
+  for (let i = 0; i < seg.length; i++) for (let j = i + 1; j < seg.length; j++) if (root(i) !== root(j) && touch(seg[i].b, seg[j].b, 2.5)) group[root(i)] = root(j);
+  const sets = new Map();
+  seg.forEach((s, i) => { const k = root(i); if (!sets.has(k)) sets.set(k, []); sets.get(k).push(s); });
+
+  const text = p.frags.filter((f) => f.str.trim()), hasText = (c) => !!c && c.some((f) => f.str.trim());
+  const linesOf = (frags) => cellLines(buildLines(frags.map((f) => ({ ...f })), pno)), hit = (v, list) => list.findIndex((e, i) => i < list.length - 1 && v > e && v <= list[i + 1]);
+  const union = (parts) => { let sum = 0, to = -Infinity; for (const [a, z] of parts.sort((x, y) => x[0] - y[0])) { sum += Math.max(0, z - Math.max(a, to)); to = Math.max(to, z); } return sum; };
+  const out = [];
+  for (const S of sets.values()) {
+    const B = [Math.min(...S.map((s) => s.b[0])), Math.min(...S.map((s) => s.b[1])), Math.max(...S.map((s) => s.b[2])), Math.max(...S.map((s) => s.b[3]))];
+    const edges = (T, v, len) => {                                         // Linien an derselben Stelle zusammenzählen: Welchen Teil der Tabelle decken sie ab?
+      const at = [];
+      for (const s of T.filter((x) => x.v === v).sort((x, y) => x.at - y.at)) {
+        if (!at.length || s.at - at[at.length - 1].at > 3) at.push({ at: s.at, parts: [], from: [] });
+        at[at.length - 1].parts.push([s.a, s.z]); at[at.length - 1].from.push(s.b);
+      }
+      return at.map((e) => ({ at: e.at, from: e.from, share: union(e.parts) / len }));
+    };
+    const grid = (T) => {
+      const xs = edges(T, true, B[3] - B[1]), ys = edges(T, false, B[2] - B[0]), strong = (list) => list.filter((e) => e.share > 0.5).map((e) => e.at);
+      const apart = (A) => A.reduce((r, v, i) => { const near = r.length && v - r[r.length - 1] < 0.8 * body; if (!near) r.push(v); else if (i === A.length - 1 && r.length > 1) r[r.length - 1] = v; return r; }, []);     // Doppellinien und Ränder sind keine Spalten
+      const X = apart(strong(xs)), Y = apart(strong(ys));
+      if (X.length < 3 || Y.length < 3 || X[0] - B[0] > 4 || B[2] - X[X.length - 1] > 4 || Y[0] - B[1] > 4 || B[3] - Y[Y.length - 1] > 4) return null;
+      // Unterstrichener oder farbig hinterlegter Text innerhalb einer Zelle gehört nicht zum Gitter
+      const within = (a, z, list) => list.some((e, i) => a > e - 2 && z < list[i + 1] + 2);
+      const marked = (b) => within(b[0], b[2], X) && within(b[1], b[3], Y) && text.some((f) => f.x < b[2] && f.x + f.w > b[0] && f.base > b[1] - 5 && f.base < b[3] + 3);
+      const odd = (list) => list.filter((e) => e.share <= 0.5 && !e.from.every(marked)).length;
+      return odd(xs) > 1 || odd(ys) > 1 ? null : [X, Y];
+    };
+    // Erst nur die Linien ansehen: Farbflächen haben oft eigene Kanten (Word färbt Zeile für Zeile)
+    const strokes = S.filter((s) => !s.area), lined = strokes.length < S.length && grid(strokes), [X, Y] = lined || grid(S) || [], T = lined ? strokes : S;
+    if (!X || X.length > 12) continue;                                     // kein sauberes Gitter oder zu breit für einen Kindle
+    if (p.images.some((im) => touch(im.bbox, B, -1)) || p.boxes.some((b) => b[4] && touch(b, B, -1))) continue;       // Foto, Zeichnung, Häkchen: als Bild behalten
+    const C = X.length - 1, R = Y.length - 1, on = (v, list) => list.some((e) => Math.abs(e - v) < 4);
+    const bar = ({ area, v, b }) => area && v && !(on(b[0], X) && on(b[2], X) && on(b[1], Y) && on(b[3], Y)) && b[2] - b[0] < 0.8 * (X[hit(b[2] - 1, X) + 1] - X[Math.max(0, hit(b[0] + 1, X))])
+      && !text.some((f) => f.x < b[2] && f.x + f.w > b[0] && f.base > b[1] && f.base < b[3] + 2);
+    if (S.some(bar)) continue;                                             // Balken, Zeitplan, Kästchen zum Ankreuzen
+
+    const cells = Array.from({ length: R }, () => Array.from({ length: C }, () => []));
+    for (const f of p.frags) {
+      const r = hit(f.base - 0.3 * f.size, Y), c = hit(f.x + Math.min(f.w, 4) / 2 + 1, X);
+      if (r >= 0 && c >= 0) cells[r][c].push(f);
+    }
+    // Verbundene Zellen: Wo zwischen zwei Zellen keine Linie steht, gehören sie zusammen
+    const covered = (v, at, a, z) => union(T.filter((s) => s.v === v && Math.abs(s.at - at) < 4).map((s) => [Math.max(a, s.a), Math.min(z, s.z)]).filter((q) => q[1] > q[0])) > 0.5 * (z - a);
+    const below = new Set();
+    for (let c = 0; c < C; c++) for (let r = 1, top = 0; r < R; r++) {
+      if (covered(false, Y[r], X[c], X[c + 1])) { top = r; continue; }
+      cells[top][c].push(...cells[r][c]); cells[r][c] = []; below.add(r * C + c);
+    }
+    const flows = (a, b) => a.some((f) => f.str.trim() && b.some((g) => g.str.trim() && Math.abs(f.base - g.base) < 2.5 && g.x > f.x && g.x - f.x - f.w < 0.6 * f.size));
+    cells.forEach((row, r) => {
+      for (let from = 0, c = 1; c <= C; c++) {
+        if (c < C && !covered(true, X[c], Y[r], Y[r + 1])) continue;
+        const full = []; for (let k = from; k < c; k++) if (hasText(row[k])) full.push(k);
+        if (full.length === 1 && c - from > 1) { row[from] = row[full[0]]; for (let k = from + 1; k < c; k++) row[k] = null; }        // eine Überschrift über mehrere Spalten
+        else for (let k = from + 1, to = from; k < c; k++) if (hasText(row[k]) && flows(row[to], row[k])) { row[to] = row[to].concat(row[k]); row[k] = null; } else to = k;
+        from = c;
+      }
+    });
+    const end = (row, k) => { let z = k + 1; while (z < C && !row[z]) z++; return X[z]; };
+    const all = cells.flatMap((row, r) => row.filter((c, k) => c && !below.has(r * C + k))), words = all.filter((c) => c.some((f) => /[\p{L}\d]/u.test(f.str))).length, filled = all.filter(hasText).length;
+    const split = cells.reduce((n, row) => n + row.reduce((m, c, k) => m + (c ? c.filter((f) => f.str.trim() && f.x + f.w > end(row, k) + 3).length : 0), 0), 0);
+    if (split > 2 || filled < 0.5 * all.length || words < 0.6 * filled || words < 3) continue;      // farbiger Quelltext, Formular, Muster
+    // Keine Linie zwischen den Zeilen (LaTeX, viele Berichte): Einträge stehen in allen Spalten auf gleicher Höhe untereinander. Dann ist jede gedruckte Zeile eine Tabellenzeile.
+    const parts = cells.flatMap((row) => {
+      const full = row.map((c) => (c ? linesOf(c) : [])).filter((c) => c.length), most = full.reduce((a, b) => (b.length > a.length ? b : a), []);
+      const later = full.flatMap((c) => c.slice(1)), low = later.filter((l) => /^\p{Ll}/u.test(l.text)).length;
+      const same = full.every((c) => c.length >= 0.6 * most.length && c.every((l) => most.some((m) => Math.abs(m.base - l.base) < 2.5)));
+      if (full.length < 2 || most.length < 2 || !same || low > 0.25 * later.length) return [row];
+      return most.map((m) => row.map((c) => c && c.filter((f) => Math.abs(f.base - m.base) < 5)));
+    });
+    // Ein Stapel einzelner Einträge, der nicht zu den Nachbarspalten passt: lieber ein Bild als Durcheinander
+    const starts = (l) => /^[•●▪■◦‣∙–-]\s/.test(l.text);
+    const pile = (row) => row.some((c, k) => { const L = c ? linesOf(c) : [], later = L.slice(1); return L.length >= 4 && !L.some(starts) && median(L.slice(0, -1).map((l) => l.x1 - l.x0)) < 0.72 * (end(row, k) - X[k]) && later.filter((l) => /^\p{Ll}/u.test(l.text)).length < 0.2 * later.length; });
+    if (parts.some(pile)) continue;
+    const rows = parts.map((row) => row.map((frags, k) => {
+      if (!frags) return null;
+      const width = end(row, k) - X[k], paras = [];
+      linesOf(frags).forEach((l, i, L) => {
+        const a = L[i - 1];
+        if (!a || starts(l) || l.base - a.base > 1.75 * l.size || (/[.!?:]["“”»«)]*$/.test(a.text) && a.x1 - a.x0 < 0.6 * width)) paras.push(new Para("p", pno));
+        paras[paras.length - 1].addLine(l);
+      });
+      return paras.filter((q) => q.text);
+    })).filter((row) => row.some((c) => c?.length));
+    if (!rows.length) continue;
+    const several = (row) => row.filter((c) => c?.length).length > 1, bold = (row) => row.every((c) => !c || c.every((q) => q.runs.every((r) => !r[0].trim() || r[1][0])));
+    const h = rows.findIndex(several), head = h >= 0 && h < 2 && bold(rows[h]) && rows.slice(h + 1).some((row) => !bold(row)) ? h + 1 : 0;
+    out.push({ bbox: B, rows, head, widths: X.slice(1).map((x, i) => Math.round(100 * (x - X[i]) / (X[C] - X[0]))), pw: 0, ph: 0 });
+  }
+  return out;
 }
 
 /** Diagramme, Zeichnungen und Tabellen mit Linien bleiben als Bild erhalten – als Text wären sie nur Wortschnipsel. */
@@ -264,7 +415,7 @@ function joinNeighbours(list, p) {
     if (high < 0.6 * Math.min(a[3] - a[1], b[3] - b[1]) || gap > 0.1 * p.w || width > limit) continue;
     const scale = Math.max(out[i].pw / Math.max(1, a[2] - a[0]), out[j].pw / Math.max(1, b[2] - b[0]));
     const bbox = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
-    out[i] = { bbox, pw: scale * width, ph: scale * (bbox[3] - bbox[1]) };
+    out[i] = { bbox, pw: scale * width, ph: scale * (bbox[3] - bbox[1]), drawn: out[i].drawn || out[j].drawn };
     out.splice(j, 1); j = out.length;
   }
   return out;
@@ -281,29 +432,42 @@ export function sortPages(pages) {
   const area = (im, p) => Math.max(0, Math.min(im.bbox[2], p.w) - Math.max(im.bbox[0], 0)) * Math.max(0, Math.min(im.bbox[3], p.h) - Math.max(im.bbox[1], 0));
   const sig = (im) => `${im.pw}x${im.ph}@${Math.round(im.bbox[0])},${Math.round(im.bbox[1])}`, sigs = new Map();
   for (const p of pages) for (const s of new Set(p.images.map(sig))) sigs.set(s, (sigs.get(s) || 0) + 1);
+  // Logo oder Hintergrund: dasselbe Bild auf vielen Seiten (pdf.js nennt es dann "g_…"), etwas Kleines in Kopf- oder Fußzeile oder etwas Seitenfüllendes.
+  // Verschiedene Fotos an derselben Stelle (Kochbuch, Reisetagebuch) bleiben.
+  const shared = new Set(pages.flatMap((p) => p.images.filter((im) => /^g_/.test(im.id)).map(sig)));
+  const decor = (im, p) => { const a = area(im, p) / (p.w * p.h); return shared.has(sig(im)) || a > 0.6 || (a < 0.05 && (im.bbox[3] < 0.15 * p.h || im.bbox[1] > 0.85 * p.h)); };
   pages.forEach((p, i) => {
     const big = p.images.some((im) => area(im, p) > 0.3 * p.w * p.h);
-    p.coverLike = p.images.some((im) => area(im, p) > 0.35 * p.w * p.h) && p.chars < 600 || (p.chars < 400 && p.paths > 40);
-    p.picture = (p.chars < 250 && (p.paths > 40 || (big && p.lines.length > 0))) || p.turned || (texts[i].all >= 80 && texts[i].share < 0.55) || (i === 0 && n > 1 && p.coverLike);
+    const onPicture = (l) => p.images.some((im) => inside(l, im.bbox)), over = p.lines.filter(onPicture).length;
+    const running = p.lines.filter((l) => l.text.length >= 40 && !onPicture(l)).length;       // hier beginnt schon der Text: keine Titelseite
+    p.coverLike = running < 3 && (p.images.some((im) => area(im, p) > 0.35 * p.w * p.h) && p.chars < 600 || (p.chars < 400 && p.paths > 40));
+    p.picture = (p.chars < 250 && (p.paths > 40 || (big && p.lines.length > 0 && (i === 0 ? running < 3 : over >= 0.5 * p.lines.length)))) || p.turned || (texts[i].all >= 80 && texts[i].share < 0.55) || (i === 0 && n > 1 && p.coverLike);
     p.keep = p.images.filter((im) => im.pw >= 80 && im.ph >= 80 && area(im, p) >= 0.015 * p.w * p.h
-      && !(n >= 4 && sigs.get(sig(im)) >= Math.max(3, 0.25 * n)));        // Logos auf jeder Seite weglassen
+      && !(p.chars >= 250 && im.over < 0.2 * p.chars && area(im, p) > 0.7 * p.w * p.h)   // Foto der Seite, der erkannte Text liegt unsichtbar darüber oder dahinter
+      && !(n >= 4 && sigs.get(sig(im)) >= Math.max(3, 0.25 * n) && decor(im, p)));        // Logos auf jeder Seite weglassen
   });
 
   // Gezeichnete Abbildungen; was auf vielen Seiten gleich wiederkehrt, ist Seitenschmuck
   const sizes = new Map();
   for (const p of pages) for (const l of p.lines) sizes.set(l.size, (sizes.get(l.size) || 0) + l.text.length);
   const body = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] || 10, place = (b) => b.map((v) => Math.round(v / 6)).join(), places = new Map();
+  pages.forEach((p, i) => {
+    if (p.turned || (p.picture && p.images.length)) return;
+    p.tables = ruledTables(p, body, i);
+    for (const { bbox: t } of p.tables) { p.lines = p.lines.filter((l) => !inside(l, t)); p.boxes = p.boxes.filter((b) => !(b[0] >= t[0] - 3 && b[1] >= t[1] - 3 && b[2] <= t[2] + 3 && b[3] <= t[3] + 3)); }
+    if (p.tables.length && !p.images.length && p.boxes.length < 40) p.picture = false;
+  });
   for (const p of pages) if (!p.picture) { p.figures = figureRegions(p, body); for (const b of p.figures) places.set(place(b), (places.get(place(b)) || 0) + 1); }
   for (const p of pages) {
     if (p.picture) continue;
     const regions = p.figures.filter((b) => !(n >= 4 && places.get(place(b)) >= Math.max(3, 0.25 * n) && p.lines.filter((l) => inside(l, b)).length < 4));
     if (regions.some((b) => (b[2] - b[0]) * (b[3] - b[1]) > 0.62 * p.w * p.h)) { p.picture = true; continue; }          // Formular, Karte, Infografik
     p.keep = p.keep.filter((im) => !regions.some((b) => { const x = (im.bbox[0] + im.bbox[2]) / 2, y = (im.bbox[1] + im.bbox[3]) / 2; return x > b[0] && x < b[2] && y > b[1] && y < b[3]; }))
-      .concat(regions.map((bbox) => ({ bbox, pw: 2.5 * (bbox[2] - bbox[0]), ph: 2.5 * (bbox[3] - bbox[1]) })));
-    p.keep = joinNeighbours(p.keep, p);
-    for (const { bbox } of p.keep) {                                       // Beschriftung im Bild nicht noch einmal als Text
+      .concat(regions.map((bbox) => ({ bbox, pw: 2.5 * (bbox[2] - bbox[0]), ph: 2.5 * (bbox[3] - bbox[1]), drawn: true })));
+    p.keep = joinNeighbours(p.keep, p).concat(p.tables || []);
+    for (const { bbox, drawn } of p.keep) {                                // Was im Bild steht, nicht noch einmal als Text
       const L = p.lines.filter((l) => inside(l, bbox));
-      if (L.filter((l) => isProse(l, bbox, body)).length < 4) p.lines = p.lines.filter((l) => !L.includes(l));
+      if (drawn || L.filter((l) => isProse(l, bbox, body)).length < 4) p.lines = p.lines.filter((l) => !L.includes(l));
     }
   }
 }
@@ -330,15 +494,17 @@ export async function readBookmarks(doc) {
 /** Hat die PDF überhaupt Text? Liest nur Text (keine Bilder), damit große Scans das Handy nicht überlasten. */
 async function isScan(doc) {
   const n = doc.numPages;
+  let lost = 0;
   const chars = async (i) => {
-    const page = await doc.getPage(i + 1), tc = await page.getTextContent();
+    const page = await doc.getPage(i + 1).catch(() => null), tc = await page?.getTextContent().catch(() => null);
+    if (!tc) { lost++; return 0; }
     page.cleanup();
     return tc.items.reduce((s, it) => s + (typeof it.str === "string" ? it.str.trim().length : 0), 0);
   };
   const m = Math.min(n, 6), picks = new Set(Array.from({ length: m }, (_, i) => Math.round((i * (n - 1)) / Math.max(1, m - 1))));
   let withText = 0;
   for (const i of picks) if (await chars(i) >= 40) withText++;
-  if (withText >= 2 || (n <= 2 && withText)) return false;
+  if (withText >= 2 || (n <= 2 && withText) || lost === picks.size) return false;
   let total = 0;                                                          // Stichprobe (fast) leer: alle Seiten zählen
   for (let i = 0; i < n; i++) { total += await chars(i); if (total >= Math.max(2000, 20 * n)) return false; }
   return total < 20 * n && total < 2000;
@@ -366,8 +532,8 @@ async function canvasToJpeg(canvas, quality = 0.85) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-let patience = 25000;                                     // ms pro Seite; hängt eine Seite, warten wir bei den nächsten kürzer
-async function renderPage(doc, pno, scale) {
+let patience = 25;                                        // Sekunden pro Seite; hängt eine Seite, warten wir bei den nächsten kürzer
+async function renderPage(doc, pno, scale, quiet = false) {
   const page = await doc.getPage(pno + 1), vp = page.getViewport({ scale });
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.floor(vp.width));
@@ -375,11 +541,23 @@ async function renderPage(doc, pno, scale) {
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const drawing = page.render({ canvasContext: ctx, viewport: vp, canvas });
-  let timer;
-  const late = new Promise((_, no) => { timer = setTimeout(() => { patience = 5000; drawing.cancel(); no(new Error("Page takes too long to draw")); }, patience); });
-  try { await Promise.race([drawing.promise, late]); } finally { clearTimeout(timer); page.cleanup(); }
-  return canvas;
+  // Im Hintergrund-Tab gibt es keine Animationsbilder; mit "print" zeichnet pdf.js ohne sie weiter
+  quiet ||= document.hidden;
+  const drawing = page.render({ canvasContext: ctx, viewport: vp, canvas, intent: quiet ? "print" : "display" });
+  let timer, leave;
+  const stop = new Promise((_, no) => {
+    let n = patience;                                     // zählt Takte statt Uhrzeit: Ein gesperrtes Handy verbraucht keine Geduld
+    timer = setInterval(() => { if (--n > 0) return; patience = 5; no(new Error("Page takes too long to draw")); }, 1000);
+    leave = () => { if (document.hidden && !quiet) no("hidden"); };
+    document.addEventListener("visibilitychange", leave);
+  });
+  try { await Promise.race([drawing.promise, stop]); return canvas; }
+  catch (e) {
+    drawing.cancel(); release(canvas);
+    if (e !== "hidden") throw e;
+    await drawing.promise.catch(() => {});
+  } finally { clearInterval(timer); document.removeEventListener("visibilitychange", leave); page.cleanup(); }
+  return renderPage(doc, pno, scale, true);
 }
 
 const release = (c) => { c.width = 0; c.height = 0; };
@@ -393,16 +571,17 @@ export async function convertPdf(pdfjs, data, opts = {}) {
     report(...a);
   };
   let doc, task;
-  patience = 25000;
+  patience = 25;
   try {
     task = pdfjs.getDocument({
-      data, standardFontDataUrl: opts.standardFontDataUrl, cMapUrl: opts.cMapUrl, cMapPacked: true, wasmUrl: opts.wasmUrl,
+      data, password: opts.password || undefined, standardFontDataUrl: opts.standardFontDataUrl, cMapUrl: opts.cMapUrl, cMapPacked: true, wasmUrl: opts.wasmUrl,
       fontExtraProperties: true, isEvalSupported: false,
     });
     doc = await task.promise;
   } catch (e) {
     task?.destroy();
     if (e?.name === "PasswordException") throw new ConvertError("password", "This PDF is password-protected.");
+    if (/worker/i.test(e?.message || "")) throw new ConvertError("network", e.message);       // der zweite Teil von pdf.js kam nicht an
     throw new ConvertError("broken", "The file is damaged or not a valid PDF.");
   }
 
@@ -423,11 +602,14 @@ export async function convertPdf(pdfjs, data, opts = {}) {
 
     // 1) alle Seiten lesen
     const pages = [];
+    let damaged = 0;
     for (let i = 0; i < n; i++) {
-      pages.push(await extractPage(pdfjs, doc, i));
+      pages.push(await extractPage(pdfjs, doc, i).catch(() => { damaged++; return { lines: [], frags: [], images: [], paths: 0, boxes: [], bad: 0, chars: 0, turned: false, w: 1, h: 1 }; }));      // eine kaputte Seite kostet nicht das ganze Buch
       progress(i + 1, n, "lesen", pages[i]);
     }
+    if (damaged === n) throw new ConvertError("broken", "The file is damaged.");
     sortPages(pages);
+    const letters = pages.flatMap((p) => p.lines).slice(0, 2000).map((l) => l.text).join("").match(/\p{L}/gu) || [], rtl = letters.filter((c) => /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(c)).length > 0.5 * letters.length;
 
     // 2) Struktur: Absätze, Kapitel, Fußnoten
     const book = structure(pages, await readBookmarks(doc));
@@ -435,7 +617,7 @@ export async function convertPdf(pdfjs, data, opts = {}) {
     // 3) Bilder ausschneiden
     const images = [], items = [];
     const addImage = (jpeg) => { const name = `img${String(images.length + 1).padStart(4, "0")}.jpg`; images.push({ name, data: jpeg }); return name; };
-    const stats = { pages: n, images: 0, graphicPages: 0, furnitureRemoved: book.stats.furniture, contentsRemoved: book.stats.toc, notes: book.stats.notes, lost: 0 };
+    const stats = { pages: n, images: 0, graphicPages: 0, furnitureRemoved: book.stats.furniture, contentsRemoved: book.stats.toc, notes: book.stats.notes, lost: 0, damaged };
     let sheet = null, sheetNo = -1, sheetScale = 1, done = 0, skippedFirst = false;
     for (const it of book.items) {
       progress(Math.min(n, Math.round((++done / book.items.length) * n)), n, "umwandeln");
@@ -447,6 +629,15 @@ export async function convertPdf(pdfjs, data, opts = {}) {
         release(c); stats.graphicPages++;
       } else if (it[0] === "pic") {
         const im = it[1], no = pages.findIndex((p) => p.keep.includes(im));
+        if (im.rows) {                                                     // läuft die Tabelle auf der nächsten Seite weiter, bleibt es eine (Kopfzeile nur einmal)
+          const last = items[items.length - 1], same = last?.[0] === "table" && last[2] === no - 1 && last[3].length === im.widths.length && last[3].every((w, k) => Math.abs(w - im.widths[k]) < 6);
+          if (same) {
+            const top = im.head || 1, more = im.rows.slice(String(last[1].slice(0, top)) === String(im.rows.slice(0, top)) ? top : 0), end = last[1][last[1].length - 1];
+            if (more[0] && !more[0][0]?.length) more.shift().forEach((c, k) => { if (!c?.length || !end[k]) return; if (end[k].length) end[k][end[k].length - 1].merge(c.shift()); end[k].push(...c); });     // Zeile über den Seitenwechsel
+            last[1].push(...more); last[2] = no;
+          } else items.push(["table", im.rows.slice(), no, im.widths, im.head]);
+          continue;
+        }
         if (no !== sheetNo) {                                             // jede Seite nur einmal zeichnen
           if (sheet) release(sheet);
           sheet = null; sheetNo = no;
@@ -463,15 +654,15 @@ export async function convertPdf(pdfjs, data, opts = {}) {
       } else items.push(it);
     }
     if (sheet) release(sheet);
-    if (!items.some((i) => i[0] === "para") && !images.length) throw new ConvertError("scanned", "This PDF contains no text.");
+    if (!items.some((i) => i[0] === "para" || i[0] === "table") && !images.length) throw new ConvertError("scanned", "This PDF contains no text.");
 
     // Bausteine zurückgeben: Die App packt daraus das EPUB (Titel, Autor und Cover sind dort änderbar)
     const notes = new Map([...book.notes].map(([id, x]) => [id, { mark: x.mark, para: noteText(x) }]));
-    stats.language = detectLanguage(items);
+    stats.language = detectLanguage(items, meta.Language);
     return {
-      stats, items, images, notes, lang: stats.language,
-      meta: { title: String(meta.Title || ""), author: String(meta.Author || "") }, guess: guessTitle(pages[0], book.body),
-      firstPage, coverLike: !!pages[0].coverLike, skippedFirst,
+      stats, items, images, notes, lang: stats.language, rtl,
+      meta: { title: clean(String(meta.Title || "")), author: clean(String(meta.Author || "")) }, guess: guessTitle(pages[0], book.body),
+      firstPage, coverLike: !!pages[0].coverLike && pages[0].w <= pages[0].h, skippedFirst,
     };
   } finally {
     task.destroy();

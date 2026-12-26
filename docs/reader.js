@@ -55,7 +55,7 @@ export class Reader {
     if (!w || !h) return;
     const anchor = this.anchor();                                   // keep the reading position
     const f = this.flow;
-    const px = Math.max(9, (w / 19.5) * SIZES[this.size]);
+    const px = Math.max(9, w / 19.5) * SIZES[this.size];
     const line = Math.round(px * 1.42);
     const rows = Math.max(3, Math.floor(h / line));
     f.dataset.face = FACES[this.face];

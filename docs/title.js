@@ -4,6 +4,9 @@
 const FILE_LIKE = /\.(pdf|epub|docx?|odt|rtf|pages|indd|qxd|qxp|tex|dvi|ps|pptx?|xlsx?|html?|txt|exe|cdr|ai|fm|wpd|key)\s*$/i;
 const SITE_IN_BRACKETS = /[([{][^)\]}]*\b[\w-]+\.(?:org|com|net|io|info|me|cc|to|de|ro|eu|co\.uk)\b[^)\]}]*[)\]}]/gi;
 
+/** "1. Teil", "Kapitel 3", "Contents": a heading inside a book, not the name of one. "Kapitel 1: Warum wir laufen" says enough. */
+const SECTION = /^(?:(?:\d+|x{0,3}(?:ix|iv|v?i{0,3}))\s*[.)]?\s*)?(?:teil|kapitel|abschnitt|part|chapter|section|partie|chapitre|parte|cap[ií]tulo|capitolo|partea|capitolul|rozdzia[łl]|fejezet|hoofdstuk|deel|inhalt(?:sverzeichnis)?|(?:table of )?contents|vorwort|einleitung|einführung|preface|foreword|introduction|prolog(?:ue)?|impressum|abstract|zusammenfassung|summary|sommaire|table des matières|cuprins|indice|índice)\s*(?:\d+|x{0,3}(?:ix|iv|v?i{0,3})|one|two|three|first|eins|zwei|drei|un|une|unu)?\s*[.:]?$/i;
+
 /** True for titles nobody would put on a cover. */
 export function isJunk(s) {
   const t = (s || "").trim();
@@ -40,7 +43,7 @@ export function titleFromFileName(name) {
 export function pickTitle({ metaTitle = "", fileName = "", guess = "" }) {
   const tidy = (t) => t.replace(/\s+/g, " ").replace(/[\s*∗†‡§¶]+$/, "").trim();        // a footnote mark isn't part of the title
   if (!isJunk(metaTitle)) return tidy(metaTitle);
-  const fromFile = titleFromFileName(fileName), printed = isJunk(guess) ? "" : tidy(guess);
+  const fromFile = titleFromFileName(fileName), printed = isJunk(guess) || SECTION.test(guess.trim()) ? "" : tidy(guess);
   const words = (t) => t.split(/\s+/).length, same = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   if (printed && same(printed) === same(fromFile)) return printed === printed.toUpperCase() ? fromFile : printed;
   const plain = !/\s/.test(fileName) && fileName === fileName.toLowerCase();

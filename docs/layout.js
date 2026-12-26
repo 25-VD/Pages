@@ -7,10 +7,13 @@
 const SENTENCE_END = /[.!?:…]["“”»«'’)\]]*$/;
 const PAGE_NUMBER = /^[\s\-–—|•·]*(?:seite\s+|page\s+|pagina\s+|s\.\s*|p\.\s*)?(\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:\/|von|of)\s*\d{1,4})?[\s\-–—|•·]*$/i;
 const BULLET = /^\s*(?:[•●▪■◦‣∙*]\s|-\s|\(?\d{1,3}[.)]\s|\(?[a-z][.)]\s)/;
+const MARK = /^\s*[•●▪■◦‣∙]\s/;                               // gedruckter Punkt: immer ein eigener Eintrag, nie eine Überschrift
 const DASH = /^\s*[–—]\s/;                                    // Gedankenstrich am Zeilenanfang: Dialog oder Liste
 const SEPARATOR = /^(?:[*•·~+◆◇❖✦✻]\s*){3,12}$|^[⁂❦❧*#~◆◇❖✦✻]$|^[-–—_~]{3,}$|^[-–—~]\s*[*•◆❖✦o]\s*[-–—~]$/;
 const CAPTION = /^(?:fig(?:ure|ura|\.)?|abb(?:ildung|\.)|tab(?:le|elle|elul|leau|la|\.)|chart|diagramm?|grafik|karte|listing|algorithm(?:us)?|schema|foto|photo)\s*\d+/i;     // Bildunterschrift
 const MARGIN = 0.085;
+// "Tag 3", "Week 3", "Lektion 3": counts days or lessons, not pages
+const STEP = /^(?:tag|day|woche|week|monat|month|lektion|lesson|lecture|einheit|unit|modul|module|übung|exercise|schritt|step|brief|letter|rezept|recipe|kapitel|chapter|teil|part|jour|semaine|leçon|chapitre|partie|día|semana|lección|capítulo|parte|giorno|settimana|lezione|capitolo|ziua|săptămâna|lecția|capitolul|partea)\s+(\d{1,3})(?!\d)/iu;
 
 const CHAPTER = new RegExp("^(?:" + [
   // Wort + Nummer: "Chapter 3", "Kapitel IV", "Part One", "Capitolul 2"
@@ -24,14 +27,28 @@ const TOC_ENTRY = /^(.*?\p{L}.*?|\s*(?:\d+|[ivxlc]+)\.?\s*)(?:[\s.·…_]{3,}|\s
 const ARTICLES = "the a an der die das des ein eine";
 
 const LANG_WORDS = {
-  de: "der die das und ist nicht mit sich auf für den dem ein eine auch als wird",
-  en: "the and of to is that with for as was on are be this by have",
-  fr: "le la les et des est une pour que dans qui pas sur sont avec",
-  es: "el la los las que de y en por una con para es del se",
-  it: "il di che la per una sono con non del gli della alla",
-  nl: "de het een en van dat is niet met zijn voor ook op",
-  ro: "și în de la cu pe nu este care din pentru mai sau că sunt lui",
-  pt: "o a os as que de e em um uma para com não por mais dos",
+  de: "der die das und ist nicht mit sich auf für den dem ein eine auch als wird im zu von in bis am",
+  en: "the and of to is that with for as was on are be this by have in it at how will",
+  fr: "le la les et des est une pour que dans qui pas sur sont avec de du en un au il",
+  es: "el la los las que de y en por una con para es del se un al no su lo",
+  it: "il di che la per una sono con non del gli della alla nel e a i un le si",
+  nl: "de het een en van dat is niet met zijn voor ook op te aan er ik was naar",
+  ro: "și în de la cu pe nu este care din pentru mai sau că sunt lui se o un am a si",
+  pt: "o a os as que de e em um uma para com não por mais dos do da no na ao",
+  pl: "i w nie na się z do to że jest jak ale po co tak był o a za",
+  cs: "a se v na je že to s z do byl ale jako tak by co jsem pro",
+  sv: "och att det i en som är på av för med den till inte om var jag ett",
+  da: "og at det i en som er på af for med den til ikke var han jeg der så et",
+  no: "og at det i en som er på av for med den til ikke var han jeg ble så et",
+  fi: "ja on ei se että oli mutta kun niin hän kuin joka ovat en ole mitä",
+  hu: "a az és nem hogy is egy volt de meg csak már mint ez azt el",
+  tr: "ve bir bu da de için ile çok gibi daha ne ama var o kadar sonra",
+  hr: "i je se u da na za su to od ne kao što nije bio ali sam a",
+};
+/** Buchstaben, an denen man eine Sprache auch in kurzen Texten erkennt */
+const LANG_LETTERS = {
+  de: /[äöüß]/g, fr: /[àâçèéêëîïôœùû]/g, es: /[áéíñóú¿¡]/g, it: /[àèéìòù]/g, ro: /[ăâîșțşţ]/g, pt: /[áâãçéêíóõú]/g, pl: /[ąćęłńóśźż]/g,
+  cs: /[áčďéěíňřšťúůýž]/g, sv: /[åäö]/g, da: /[åæø]/g, no: /[åæø]/g, fi: /[äö]/g, hu: /[áéíóöőúüű]/g, tr: /[çğıöşü]/g, hr: /[ćčđšž]/g,
 };
 
 // ---------------------------------------------------------------- Kleine Helfer
@@ -81,6 +98,8 @@ function isCaps(t) {
 
 // ---------------------------------------------------------------- Absatz
 
+const CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\u3000-\u303f\u30fc\uff00-\uff65]/u;
+
 export class Para {
   constructor(kind = "p", page = 0) {
     this.kind = kind;       // p | h | li | line (Verszeile, Adresse) | mid (zentriert) | sep (Szenentrenner) | quote
@@ -93,6 +112,7 @@ export class Para {
     this.loose = [];        // Fußnoten ohne auffindbares Zeichen im Text
   }
   get text() { return this.runs.map((r) => r[0]).join("").replace(/\s+/g, " ").trim(); }
+  toString() { return this.text; }
   get first() { return this.lines[0]; }
   get last() { return this.lines[this.lines.length - 1]; }
 
@@ -119,12 +139,16 @@ export class Para {
       const left = (/[\p{L}\p{N}]+$/u.exec(t.slice(0, -1)) || [""])[0], right = (/^[\p{L}\p{N}]+/u.exec(n) || [""])[0];
       if (isLetter(c2) && (isLower(n[0]) || (isUpper(n[0]) && isUpper(n[1]) && left.length > 1 && isCaps(left + right)))) {
         const both = `${left}-${right}`.toLowerCase(), one = (left + right).toLowerCase();
-        if (words?.has(both) && !words.has(one)) return;                            // "well-known" steht auch sonst so da
+        if ((/^(?:und|oder|sowie)$/.test(right) || (right === "and" && !/[-\u2010]\p{L}+$/u.test(t.slice(0, -1)))) && !words?.has(one)) { last[0] = `${t.slice(0, -1)}- `; return; }                              // "Vor- und Nachteile"
+        // Echter Bindestrich: "well-known" steht auch sonst so da, "E-Mail" trennt niemand nach einem Buchstaben, oder das Dokument trennt gar keine Silben
+        const parts = /[\p{L}\p{N}][-\u2010][\p{L}\p{N}]+$/u.test(t.slice(0, -1)) && words?.has(left.toLowerCase()) && words.has(right.toLowerCase());
+        if (!words?.has(one) && (words?.has(both) || left.length < 2 || right.length < 2 || parts || (c1 === "-" && words?.unbroken))) { last[0] = `${t.slice(0, -1)}-`; return; }
         last[0] = t.slice(0, -1);
         return;
       }
-      if (isLetter(c2) || isDigit(c2)) return;                                      // "Ost-West", "1990-1995"
+      if (isLetter(c2) || isDigit(c2)) { last[0] = `${t.slice(0, -1)}-`; return; }                                      // "Ost-West", "1990-1995"
     }
+    if (CJK.test(c1) && CJK.test(n[0])) return;                                                                          // Japanisch und Chinesisch haben keine Leerzeichen
     if ((c1 === "/" && isLetter(c2)) || (c1 === "—" && c2.trim()) || (c1 === "–" && isDigit(c2) && isDigit(n[0]))) return;
     last[0] = t + " ";
   }
@@ -187,15 +211,16 @@ export function structure(pages, bookmarks = new Map()) {
   lead = leading(pages, body);
 
   const words = vocabulary(pages);
+  words.unbroken = !hyphenates(all(), words);
   for (const l of all()) if (l.spaced) closeUp(l, words);
   setFrames(pages, body);
   const toc = readContents(pages, body);
   stats.toc = toc.pages;
   const outline = mergeOutlines(bookmarks, toc.entries, pages, n);
-  const notes = collectNotes(pages, body);
+  const notes = collectNotes(pages, body, lead);
   stats.notes = notes.size;
 
-  const ctx = { pages, body, lead, words, outline, notes, n };
+  const ctx = { pages, body, lead, words, outline, notes, n, wide: paragraphGap(pages, body, lead) };
   markLoneNumbers(pages, ctx);
   let items = [];
   for (const p of pages) items.push(...pageItems(p, ctx));
@@ -239,10 +264,33 @@ function fixBullets(lines) {
   }
 }
 
+/** Die Zeilen einer Tabellenzelle, vorbereitet wie die im Text (Akzente, Aufzählungspunkte). */
+export function cellLines(lines) {
+  lines.forEach(prepare);
+  fixBullets(lines);
+  return lines.filter((l) => !l.out);
+}
+
 function bodySize(lines) {
   const sizes = new Map();
   for (const l of lines) add(sizes, l.size, l.text.length);
   return mostCommon(sizes, 10);
+}
+
+/** Ab welchem Zeilenabstand beginnt ein neuer Absatz? Word trennt Absätze oft nur durch ein paar Punkt mehr: an den eindeutigen Stellen ablesen. */
+function paragraphGap(pages, body, lead) {
+  const within = [], between = [], normal = lead(body), at = (v, q) => v.sort((x, y) => x - y)[Math.floor(q * (v.length - 1))];
+  for (const p of pages) {
+    const L = p.lines.filter((l) => !l.out);
+    for (let i = 1; i < L.length; i++) {
+      const a = L[i - 1], b = L[i], width = a.colR - a.colL, share = (a.x1 - a.x0) / width, r = (b.base - a.base) / normal;
+      if (Math.abs(a.size - body) > 0.6 || Math.abs(b.size - body) > 0.6 || a.colL !== b.colL || Math.abs(a.x0 - b.x0) > 0.3 * body || r < 0.8 || r > 1.7) continue;
+      if (ended(a) && share < 0.7) between.push(r); else if (!ended(a) && share > 0.85) within.push(r);
+    }
+  }
+  if (between.length < 4 || within.length < 8) return 1.4;
+  const low = at(between, 0.2), high = at(within, 0.95);
+  return low > high + 0.06 ? Math.min(1.4, (low + high) / 2) : 1.4;
 }
 
 /** Üblicher Abstand zweier Grundlinien, je Schriftgröße. */
@@ -259,6 +307,21 @@ function leading(pages, body) {
   return (size) => table.get(size) || (main * size) / body;
 }
 
+/** Trennt das Dokument Silben mit "-"? Wenn nicht (Word ohne Silbentrennung), sind alle Striche am Zeilenende echte Bindestriche – dann gibt es davon mitten in den Zeilen viel mehr. */
+function hyphenates(lines, words) {
+  let long = 0, ends = 0, known = 0, curved = 0, inner = 0;
+  lines.forEach((l, i) => {
+    if (l.text.length > 30) long++;
+    inner += (l.text.match(/\p{L}[-\u2010]\p{Ll}/gu) || []).length;
+    const m = /(\p{L}+)([-\u2010])$/u.exec(l.text), n = m && lines[i + 1] && /^\p{Ll}+/u.exec(lines[i + 1].text);
+    if (!n) return;
+    if (m[2] !== "-") { curved++; return; }
+    ends++;
+    if (words.has((m[1] + n[0]).toLowerCase())) known++;
+  });
+  return curved < 3 && (known >= 0.4 * ends || (ends > 0.3 * inner && ends > 0.012 * long));
+}
+
 /** Alle Wörter des Dokuments, wie sie mitten in Zeilen stehen (also sicher ohne Trennung). */
 function vocabulary(pages) {
   const words = new Set();
@@ -267,7 +330,7 @@ function vocabulary(pages) {
     for (const l of p.lines) {
       if (l.out || l.spaced) continue;
       const t = l.text.toLowerCase(), found = t.match(/[\p{L}\p{N}]+(?:[-\u2010][\p{L}\p{N}]+)*/gu) || [], hyphen = /[-\u2010\u00ad]$/.test(t);
-      found.forEach((w, i) => { if (!(i === 0 && broken) && !(i === found.length - 1 && hyphen)) words.add(w.replace(/\u2010/g, "-")); });
+      found.forEach((w, i) => { if ((i === 0 && broken) || (i === found.length - 1 && hyphen)) return; const parts = w.split(/[-\u2010]/); words.add(parts.join("-")); parts.forEach((x, k) => { if (k) words.add(`${parts[k - 1]}-${x}`); }); });
       broken = hyphen;
     }
   }
@@ -313,7 +376,7 @@ function rowsOf(page) {
 
 /** Alle Zahlen einer Zeile, die Seitenzahlen sein könnten (römische nur am Rand der Zeile). */
 function pageNumbers(t) {
-  const out = [...t.matchAll(/\d{1,4}(?!\d)/g)].map((m) => +m[0]);
+  const out = [/^[^\p{L}\d]*(\d{1,5})(?!\d)/u.exec(t), /(?:^|\D)(\d{1,5})[^\p{L}\d]*$/u.exec(t), /(?:^|\D)(\d{1,4})\s*(?:\/|von|of|sur|de|din|di|z|av|van)\s*\d/iu.exec(t)].filter(Boolean).map((m) => +m[1]);
   for (const m of [/^\W*([ivxlcdm]{1,7})(?=\W|$)/i.exec(t), /(?:^|\W)([ivxlcdm]{1,7})\W*$/i.exec(t)]) if (m && roman(m[1])) out.push(roman(m[1]));
   return [...new Set(out)].slice(0, 6);
 }
@@ -323,6 +386,9 @@ function markFurniture(pages, body, D) {
   let removed = 0;
   const drop = (row) => { for (const l of row.lines) if (!l.out) { l.out = "furniture"; removed++; } };
 
+  const marks = new Map(pages.map((p) => [p, new Set(p.lines.flatMap((l) => l.runs.filter((r, i) => i > 0 && r[1][2] === 1).map((r) => parseInt(r[0], 10))))]));
+  // Fußnote statt Fußzeile: beginnt mit einem hochgestellten Zeichen oder einem, das im Text hochgestellt steht
+  const isNote = (row, p) => { const m = /^[^\p{L}\d]*(\d{1,3})(?!\d)/u.exec(row.text), r = row.lines[0].runs.find((x) => x[0].trim()); return !!m && /\p{L}/u.test(row.text) && (r?.[1][2] === 1 || marks.get(p).has(+m[1])); };
   // 1) Zeilen, die für sich am oberen oder unteren Rand stehen und auf vielen Seiten auf gleicher Höhe wiederkehren
   for (let pass = 0; pass < 2; pass++) {
     for (const side of ["top", "bottom"]) {
@@ -333,7 +399,7 @@ function markFurniture(pages, body, D) {
         const row = side === "top" ? rows[0] : rows[rows.length - 1], next = side === "top" ? rows[1] : rows[rows.length - 2];
         const edge = side === "top" ? row.base < 0.2 * p.h : row.base > 0.8 * p.h;
         const gap = next ? Math.abs(next.base - row.base) : Infinity;
-        if (edge && row.text.length <= 140 && (gap > 1.28 * D || row.size < 0.93 * body)) cand.push({ p, row, y: side === "top" ? row.base : p.h - row.base });
+        if (edge && !(side === "bottom" && isNote(row, p)) && row.text.length <= 140 && (gap > 1.28 * D || row.size < 0.93 * body)) cand.push({ p, row, y: side === "top" ? row.base : p.h - row.base });
       }
       cand.sort((a, b) => a.y - b.y);
       for (let i = 0; i < cand.length;) {
@@ -350,11 +416,14 @@ function markFurniture(pages, body, D) {
         const need = n <= 6 ? 2 : 3;
         for (const c of group) {
           // Nur die Seitenzahl herausnehmen: "Kapitel 3" steht als Kolumnentitel auf mehreren Seiten, als Überschrift nur einmal
-          c.key = c.row.text.toLowerCase().replace(m >= need ? new RegExp(`(^|\\D)${off + c.p.no}(?!\\d)`) : /$^/, "$1#").replace(/[\s|•·–—-]+/g, " ").trim();
+          c.own = c.row.size > 1.12 * body || +STEP.exec(c.row.text)?.[1] === off + c.p.no;      // Überschrift, deren Nummer nur zufällig mit den Seiten zählt
+          c.key = c.row.text.toLowerCase().replace(m >= need && !c.own ? new RegExp(`(^|\\D)${off + c.p.no}(?!\\d)`) : /$^/, "$1#").replace(/[\s|•·–—-]+/g, " ").trim();
           if (c.key.length > 1) add(keys, c.key);
         }
-        const counted = (c) => m >= need && c.numbers.includes(off);
-        const sure = (c) => counted(c) || (n >= 3 && (keys.get(c.key) || 0) >= 2);
+        const own = (c) => c.own || (side === "bottom" && (keys.get(c.key) || 0) < 2 && /^\D{0,2}\d{1,3}\D.*\p{L}.*[.!?]["“”»)]*$/u.test(c.row.text));    // Fußnote mit normal gesetzter Zahl
+        const unique = group.length >= 3 && group.every((c) => c.row.size >= 0.98 * body) && [...keys.values()].every((v) => v < 2);       // ein Kolumnentitel ist kleiner oder wiederholt sich, Überschriften nie
+        const counted = (c) => m >= need && c.numbers.includes(off) && !own(c) && (!unique || PAGE_NUMBER.test(c.row.text));
+        const sure = (c) => counted(c) || (n >= 3 && (keys.get(c.key) || 0) >= 2 && !own(c));
         const share = group.filter(sure).length / group.length;
         if (group.length >= need && share >= 0.6) group.forEach((c) => { drop(c.row); if ((keys.get(c.key) || 0) >= 2) gone.add(c.key); });
         else group.forEach((c) => {
@@ -367,13 +436,14 @@ function markFurniture(pages, body, D) {
   for (const c of kept) if (gone.has(c.key)) drop(c.row);                 // derselbe Kolumnentitel, auf einzelnen Seiten etwas versetzt
 
   // 2) ganz am Rand: einzelne Seitenzahlen und Zeilen, die auf vielen Seiten gleich sind
-  const counts = new Map(), small = new Map();
+  const counts = new Map(), small = new Map(), forms = new Map();
   const inMargin = (l, p) => l.base + 0.2 * l.size < MARGIN * p.h || l.base - 0.8 * l.size > (1 - MARGIN) * p.h;
   for (const p of pages) {
     const seen = new Set();
     for (const l of p.lines) if (!l.out && inMargin(l, p)) {
       const k = normKey(l.text);
       seen.add(k);
+      forms.set(k, (forms.get(k) || new Set()).add(l.text));
       small.set(k, (small.has(k) ? small.get(k) : true) && l.size < body * 0.92);
     }
     for (const k of seen) add(counts, k);
@@ -382,6 +452,7 @@ function markFurniture(pages, body, D) {
   for (const p of pages) for (const l of p.lines) {
     if (l.out || !inMargin(l, p)) continue;
     const k = normKey(l.text), c = counts.get(k) || 0;
+    if (STEP.test(l.text) && forms.get(k).size === c) continue;             // "Tag 1", "Tag 2" …: jede Nummer nur einmal, also Überschriften
     if (PAGE_NUMBER.test(l.text) || (n >= 4 && c >= threshold) || (c >= 2 && small.get(k))) { l.out = "furniture"; removed++; }
   }
   return removed;
@@ -402,8 +473,10 @@ function setFrames(pages, body) {
     p.cols = splitColumns(B, p);
     if (p.cols.length > 1) {
       for (const c of p.cols) Object.assign(c, edges(B.filter((l) => inColumn(l, c)).length >= 4 ? B.filter((l) => inColumn(l, c)) : B));
-      for (const l of L) {
-        const across = p.cols.slice(1).some((x) => l.x0 < x.from - 3 && l.x1 > x.from + 3);           // Titelzeile über beide Spalten
+      for (const l of L) l.col = 0;
+      for (const l of [...L].sort((a, b) => a.base - b.base)) {
+        const across = p.cols.slice(1).some((x) => l.x0 < x.from - 3 && l.x1 > x.from + 3)           // Titelzeile über beide Spalten; ihre kürzere Folgezeile gehört dazu
+          || (Math.abs(l.size - body) > 0.12 * body && L.some((a) => a.col === -1 && a.base < l.base && l.base - a.base < 1.6 * l.size && Math.abs(a.size - l.size) < 0.4 && a.bold === l.bold && Math.abs(a.x0 - l.x0) < 3));
         const c = across ? null : p.cols.find((x) => inColumn(l, x));
         l.col = c ? p.cols.indexOf(c) : -1;
         l.colL = c ? c.left : Math.min(...p.cols.map((x) => x.left));
@@ -552,8 +625,8 @@ function mergeOutlines(bookmarks, entries) {
 // ---------------------------------------------------------------- Fußnoten
 
 /** Kleingedrucktes am Seitenende, das mit einem Zeichen beginnt, das auch im Text steht. */
-function collectNotes(pages, body) {
-  const notes = new Map();
+function collectNotes(pages, body, lead) {
+  const notes = new Map(), raised = (l) => { const r = l.runs.find((x) => x[0].trim()); return (r?.[1][2] === 1 && /^\s*(\d{1,3}|[*†‡§¶]{1,4})[.)]?\s*$/.exec(r[0])?.[1]) || ""; };
   let id = 0, openNote = null;
   for (const p of pages) {
     const groups = p.cols.length > 1 ? [...p.cols.keys(), -1].map((c) => p.lines.filter((l) => !l.out && l.col === c)) : [p.lines.filter((l) => !l.out)];
@@ -562,6 +635,12 @@ function collectNotes(pages, body) {
       const L = [...G].sort((a, b) => a.base - b.base);
       let k = L.length;
       while (k > 0 && L[k - 1].size <= 0.94 * body) k--;
+      for (let i = k - 1; i > 0 && L[i].base > 0.4 * p.h; i--) {           // so groß wie der Text gesetzt: Nach einer Lücke beginnt die Zeile mit einem hochgestellten Zeichen, das weiter oben im Text steht
+        if (L[i].base - L[i - 1].base < 1.25 * lead(L[i].size)) continue;
+        const m = raised(L[i]);
+        if (!m || !L.slice(0, i).some((l) => l.runs.some((q, j) => j > 0 && q[1][2] === 1 && q[0].trim() === m))) break;
+        k = i;
+      }
       if (k === L.length || !L.slice(0, k).some((l) => l.size > 0.94 * body)) continue;    // nichts Kleines unten oder Seite ganz klein gesetzt
       const region = L.slice(k), refs = p.lines.filter((l) => !region.includes(l) && !l.out);
       const mark = (l) => {
@@ -657,6 +736,13 @@ function pageItems(p, ctx) {
     l.below = b && b.col === l.col && b.base > l.base ? b.base - l.base : Infinity;
   });
 
+  ctx.split = p.cols?.length > 1; ctx.slide = p.w > p.h;
+  // Text, der links um ein Bild fließt, endet am Bild und nicht am Seitenrand. Maßstab ist dann die längste Zeile daneben, wenn (fast) alle bis dorthin reichen
+  for (const { bbox: [x, top, , bottom] } of p.keep || []) {
+    const near = L.filter((l) => l.x0 < x && l.x1 < x + 3 && x < l.colR && l.base > top && l.base < bottom + 2 * l.size), edge = Math.max(...near.map((l) => l.x1));
+    const open = near.filter((l, i) => near[i + 1] && !ended(l) && !BULLET.test(near[i + 1].text)), full = near.filter((l, i) => open.includes(l) && edge - l.x1 < near[i + 1].firstWord + 0.6 * l.size);
+    if (open.length > 2 && full.length >= 0.8 * open.length && near.reduce((s, l) => s + l.text.length, 0) > 25 * near.length && !isVerse(near, ctx)) near.forEach((l) => { l.edge = Math.min(l.edge ?? l.colR, edge); });
+  }
   for (const block of makeBlocks(L, ctx)) {
     flushPics(block[0].base - block[0].size);
     items.push(...blockParas(block, ctx));
@@ -671,12 +757,15 @@ const centered = (l, body) => {
 };
 
 function isDisplayPage(p, lines, ctx) {
-  if (!lines.length || lines.length > 26 || ctx.n < 4) return false;
+  if (!lines.length || lines.length > 26 || ctx.n < 4 || p.tables?.length) return false;
   const chars = lines.reduce((s, l) => s + l.text.length, 0);
   let full = 0;                                                            // aufeinanderfolgende volle Zeilen = Fließtext
   for (let i = 1; i < lines.length; i++) if (Math.abs(lines[i].size - ctx.body) < 0.12 * ctx.body && !brokeOnPurpose(lines[i - 1], lines[i]) && lines[i - 1].text.length > 30) full++;
   if (full >= 2 || chars > 900) return false;
   if (lines.some((l) => CHAPTER.test(l.plain)) && lines.length > 3) return false;
+  // Folien, Rezepte, Gedichte: Auf anderen Seiten steht oben dieselbe Art Überschrift an derselben Stelle. Das ist keine Titelei
+  const top = lines[0], twin = (q) => { const l = q !== p && q.lines.find((x) => !x.out); return l && l.bold === top.bold && Math.abs(l.size - top.size) < 0.4 && Math.abs(l.base - top.base) < 0.8 * ctx.body; };
+  if (lines.length > 2 && (top.bold || top.size > 1.12 * ctx.body) && ctx.pages.filter(twin).length >= 2) return false;
   const mid = lines.filter((l) => centered(l, ctx.body)).length;
   const early = p.no < 8 && !ctx.pages.slice(0, p.no).some((q) => q.lines.filter((l) => !l.out).length > 26);
   return (early && (p.no < 2 || lines.length > 2)) || (mid >= 0.7 * lines.length && lines.length <= 12 && (early || p.no >= ctx.n - 3));
@@ -722,8 +811,8 @@ function blockParas(lines, ctx) {
   const out = [];
   const left = Math.min(...lines.map((l) => l.x0));
   const inside = (l) => l.x0 - left > 0.6 * body;
-  const quote = isQuote(lines, ctx);
-  if (quote) {                                                             // ein Zitatblock hat seinen eigenen rechten Rand
+  const verse = isVerse(lines, ctx), inset = !verse && isQuote(lines, ctx), quote = inset && !MARK.test(lines[0].text);
+  if (inset) {                                                             // ein Zitatblock hat seinen eigenen rechten Rand
     const e = mode(lines.map((l) => l.x1), 1.5), edge = e.count >= 2 && e.share >= 0.4 ? e.value : Math.max(...lines.map((l) => l.x1));
     if (lines.length >= 3 || e.count >= 2) lines.forEach((l) => { l.edge = Math.min(l.colR, edge); });
   }
@@ -735,9 +824,11 @@ function blockParas(lines, ctx) {
     if (inside(lines[i]) !== done) hang += inside(lines[i]) || (lines[i + 1] && inside(lines[i + 1])) ? 1 : 0; else plain++;
     if (done && !inside(lines[i]) && !(lines[i + 1] && inside(lines[i + 1]))) plain += 0.5;
   }
-  const hanging = hang > plain && lines.slice(1).some(inside) && !lines.every((l, i) => i === 0 || inside(l) || BULLET.test(l.text));
+  const hanging = !verse && hang > plain && lines.slice(1).some(inside) && !lines.every((l, i) => i === 0 || inside(l) || BULLET.test(l.text));
 
+  const pitch = percentile(lines.slice(1).map((l, i) => l.base - lines[i].base), 0.25);
   let cur = null, prev = null, rest = 0;
+  const widest = Math.max(...lines.map((l) => l.x1));
   const open = (l, kind) => { cur = new Para(kind, l.page); out.push(["para", cur]); };
   for (const l of lines) {
     const gap = prev ? l.base - prev.base : Infinity, normal = lead(Math.max(l.size, prev?.size || 0));
@@ -751,9 +842,11 @@ function blockParas(lines, ctx) {
     }
     let fresh = !cur || cur.kind === "h" || cur.kind === "sep", hard = false;
     if (!fresh) {
-      const done = ended(prev), broke = brokeOnPurpose(prev, l), list = BULLET.test(l.text);
+      // Folien: Neben einem Bild endet der Text weit vor dem Seitenrand. Bei Listenpunkten ist dann die längste Zeile des Textfelds der Maßstab
+      const done = ended(prev), broke = brokeOnPurpose(ctx.slide && cur.kind === "li" ? { ...prev, edge: Math.min(prev.edge ?? prev.colR, widest) } : prev, l), list = BULLET.test(l.text);
       const dash = DASH.test(l.text) && (done || broke || inside(l));
-      if (gap > 1.4 * normal) fresh = true;
+      if (verse) fresh = hard = true;                                      // jede Verszeile für sich, Abstand nur zwischen den Strophen
+      else if (gap > (done && Math.abs(l.size - body) < 0.6 ? ctx.wide : 1.4) * normal || MARK.test(l.text)) fresh = true;
       else if (hanging) fresh = !inside(l);
       else if (broke) { fresh = true; hard = !done && !list; }
       else if (inside(l) && done && (!inside(prev) || cur.lines.length === 1)) fresh = true;
@@ -763,7 +856,9 @@ function blockParas(lines, ctx) {
       const list = BULLET.test(l.text) && !quote;
       open(l, list ? "li" : quote ? "quote" : "p");
       cur.indent = inside(l) || (l.x0 - l.colL > 0.7 * body && !quote);
-      cur.hard = hard;
+      cur.hard = hard || verse;
+      cur.axis = verse === "mid";
+      cur.space = verse && l.above < Infinity && l.above > 1.25 * pitch;    // neue Strophe
       cur.hanging = hanging;
       cur.apart = !!l.low || CAPTION.test(l.text);
     }
@@ -771,6 +866,33 @@ function blockParas(lines, ctx) {
     prev = l;
   }
   return out;
+}
+
+/**
+ * Gedicht, Liedtext, Anschrift: Viele Zeilen hören auf, obwohl das nächste Wort noch gepasst hätte, oder enden mit Komma.
+ * Maßstab ist die längste Zeile des Blocks, denn Verse reichen oft nie bis an den Seitenrand. Fließtext bricht erst um, wenn die Zeile voll ist.
+ */
+function isVerse(lines, ctx) {
+  const n = lines.length, wide = Math.max(...lines.map((l) => l.x1 - l.x0)), right = Math.max(...lines.map((l) => l.x1)), axis = (l) => (l.x0 + l.x1) / 2;
+  if (n < 3 || lines.some((l) => l.text.length > 80 || BULLET.test(l.text))) return false;
+  const mid = lines.every((l) => Math.abs(axis(l) - axis(lines[0])) < 3) && lines.some((l) => Math.abs(l.x0 - lines[0].x0) > 6);
+  const room = (l) => (mid ? wide - (l.x1 - l.x0) : right - l.x1);
+  let open = 0, early = 0, comma = 0, caps = 0, stop = 0, filled = 0;
+  for (let i = 1; i < n; i++) {
+    const a = lines[i - 1], b = lines[i];
+    if (/\p{L}[-\u2010\u00ad]$/u.test(a.text) && isLower(b.text[0])) return false;             // Silbentrennung: Fließtext
+    if (/^[^\p{L}]*\p{Lu}/u.test(b.text)) caps++;
+    if (!brokeOnPurpose(a, b)) filled++;
+    if (ended(a)) { stop++; continue; }
+    if (a.bold !== b.bold) continue;
+    open++;
+    if (room(a) > b.firstWord + 0.6 * a.size) early++;
+    if (/[,;–—]["“”»«'’)]*$/.test(a.text)) comma++;
+  }
+  const full = lines.filter((l) => room(l) < 0.15 * l.size).length - 1, sign = early + comma;     // Blocksatz: fast alle Zeilen enden gleich
+  if (ctx.split && filled > 0.34 * (n - 1)) return false;                                    // schmale Spalten: Fließtext reicht bis an den Spaltenrand
+  const yes = full <= 0.34 * (n - 1) && ((sign >= 3 && sign >= 0.65 * open) || (sign > 1 && n > 5 && comma + stop >= 0.85 * (n - 1)) || (caps === n - 1 && n > 3 && (early || sign > 1)));
+  return yes && (mid ? "mid" : "left");
 }
 
 /** "12. Januar" mitten im Satz ist kein Listenpunkt: Nach Datum und Abkürzung sieht der Zeilenanfang anders aus. */
@@ -794,7 +916,8 @@ const NUMBERED = /^(?:§\s*)?([1-9]\d?(?:\.\d{1,2}){0,3})[.)]?\s+(?=["“„(]?\
 const LONE = /^(?:[IVXLC]{1,7}|\d{1,3})\.?$/;                  // Kapitel, die nur eine Zahl tragen
 const WORD = /\p{L}{3}|[\u3040-\u9fff\uac00-\ud7af]/u, FORMULA = /[=≡≤≥∈⊆⊂×∑∫√⇒→]/;
 const isLabel = (l) => (CHAPTER.test(l.plain) && !l.plain.replace(CHAPTER, "").replace(/[\s.:–—-]/g, "")) || !!l.lone;
-const startsHeading = (l) => CHAPTER.test(l.plain) || NUMBERED.test(l.plain) || !!l.lone;
+const PARAGRAPH = /^(?:abschnitt|section|sec[țt]iunea|secci[óo]n|se[çc][ãa]o|sezione|sectie|paragraaf|oddíl|avsnitt|afsnit)\s+\d/i;      // "Abschnitt 1.1" ist kein Titel von "Kapitel 1"
+const startsHeading = (l) => CHAPTER.test(l.plain) || NUMBERED.test(l.plain) || PARAGRAPH.test(l.plain) || !!l.lone;
 
 /** Nur Zahlen, die der Reihe nach durchs Buch laufen (1, 2, 3 …), sind Kapitel – der Rest gehört zu Formeln und Abbildungen. */
 function markLoneNumbers(pages, { body, lead }) {
@@ -875,6 +998,9 @@ function headingLevel(g, ctx) {
   const legible = (t.match(/[\p{L}\p{M}\p{N}\s]/gu) || []).length >= 0.75 * t.length;
   const word = WORD.test(t) && !FORMULA.test(t) && legible, stop = /[.!?…,;]["“”»«'’)\]]*$/.test(t), words = t.split(/\s+/).length;
 
+  // Kein Kapitel: ein Listenpunkt, ein groß gesetztes Zitat, ein größer gesetzter ganzer Satz (Fragen dürfen Überschriften sein)
+  const full = /[.…]["“”»«'’)\]]*$/.test(t), quoted = words > 4 && /^[„“"«»]/.test(t) && /[“”"»«]$/.test(t);
+  if (MARK.test(t) || /^[-–—]\s.*[^-–—\s]$/.test(t) || (quoted && (full || words > 9)) || (full && words > 9 && r < 1.6 && !g.caps && !NUMBERED.test(t) && !CHAPTER.test(t) && !/^§/.test(t))) return 0;
   // Schriftgröße (ein richtiges Wort muss dabei sein, sonst sind es Formeln oder Beschriftungen)
   if (word && r >= 1.6) return 1;
   if (word && r >= 1.17) return 2;
@@ -933,7 +1059,7 @@ function tidyHeadings(items, ctx) {
     first.level = 1; first.title = true;
     for (let i = out.findIndex((x) => x[1] === first) + 1; i < out.length && i < 40 && out[i][0] === "para"; i++) {     // Namen unter dem Titel
       const h = out[i][1];
-      if (h.kind !== "h") { if (h.text.length > 200) break; continue; }
+      if (h.kind !== "h") { if (h.text.length > (h.lines.length > 1 && ended(h.last) ? 90 : 200)) break; continue; }     // ab dem ersten Absatz ist es Text
       if (SECTION.test(h.text) || startsHeading(h.first) || h.first.caps) break;
       if (h.first.size >= 1.1 * ctx.body && h.first.page === first.first.page) { h.kind = "mid"; h.level = 0; }
     }
@@ -996,19 +1122,25 @@ function tidyLines(items, ctx) {
   });
   P.forEach((p) => {
     if (!p) return;
-    if (p.kind === "line") p.verse = p.first.x0 - p.first.colL > 1.1 * ctx.body && !centered(p.first, ctx.body);
+    if (p.kind === "line") p.verse = !p.axis && p.first.x0 - p.first.colL > 1.1 * ctx.body && !centered(p.first, ctx.body);
     if (p.kind === "p" && p.lines.length === 1 && centered(p.first, ctx.body) && p.first.above > 1.3 * ctx.lead(p.first.size) && p.first.below > 1.3 * ctx.lead(p.first.size)) p.kind = "mid";
   });
 }
 
-export function detectLanguage(items) {
-  const sample = items.filter((i) => i[0] === "para").slice(0, 500).map((i) => i[1].text).join(" ").toLowerCase();
+export function detectLanguage(items, tag = "") {
+  const sample = items.filter((i) => i[0] === "para" || i[0] === "table").slice(0, 500).map((i) => (i[0] === "para" ? i[1].text : i[1].flat(2).join(" "))).join(" ").toLowerCase();
+  // andere Schriften verraten sich selbst
+  const count = (re) => (sample.match(re) || []).length, letters = count(/\p{L}/gu) || 1;
+  if (count(/[\u3040-\u30ff]/g) > 0.1 * letters) return "ja";
+  for (const [lang, re] of [["ko", /[\uac00-\ud7af]/g], ["zh", /[\u4e00-\u9fff]/g], ["el", /[\u0370-\u03ff]/g], ["ar", /[\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufefc]/g], ["he", /[\u0590-\u05ff\ufb1d-\ufb4f]/g]]) if (count(re) > 0.3 * letters) return lang;
+  if (count(/[\u0400-\u04ff]/g) > 0.3 * letters) return /[іїєґ]/.test(sample) ? "uk" : /[ыэё]/.test(sample) ? "ru" : "bg";
   const words = new Map();
   for (const w of sample.match(/\p{L}+/gu) || []) add(words, w);
-  let best = "de", bestScore = 0;
-  for (const [lang, ws] of Object.entries(LANG_WORDS)) {
-    const list = ws.split(" "), score = list.reduce((s, w) => s + (words.get(w) || 0), 0) / list.length;
-    if (score > bestScore) { best = lang; bestScore = score; }
-  }
-  return bestScore > 0.35 ? best : "de";
+  const rank = Object.entries(LANG_WORDS).map(([lang, ws]) => {
+    const list = ws.split(" ");
+    return [lang, 20 * list.reduce((s, w) => s + (words.get(w) || 0), 0) / list.length + (LANG_LETTERS[lang] ? 0.5 * count(LANG_LETTERS[lang]) : 0)];
+  }).sort((a, b) => b[1] - a[1]);
+  // Klarer Sieger: Der Text zählt mehr als die Angabe im PDF (Word schreibt oft "en-US"). Sonst hilft die Angabe
+  if (rank[0][1] >= 2 && rank[0][1] >= 1.25 * rank[1][1]) return rank[0][0];
+  return /^[a-z]{2}(?=-|$)/i.exec(tag || "")?.[0].toLowerCase() || (rank[0][1] ? rank[0][0] : "en");
 }

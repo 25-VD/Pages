@@ -2,9 +2,11 @@
 //   * copy protection (Apple FairPlay, Adobe ADEPT, other encryption) → cannot be sent
 //   * title, author, cover, fixed page layout
 //   * repairs the container if needed ("mimetype" first and uncompressed, no Apple extras)
-// The book content itself is copied byte for byte, never recompressed.
+//   * small repairs in the text files that Send to Kindle is known to stumble over, see repair()
+// Everything else in the book is copied byte for byte, never recompressed.
 
-import { zipWrite, crc32 } from "./epub.js?v=7";
+import { zipWrite, crc32 } from "./epub.js?v=8";
+import { detectLanguage } from "./layout.js?v=8";
 
 const enc = new TextEncoder();
 const FONT_OBFUSCATION = new Set(["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"]);
@@ -52,6 +54,13 @@ async function inflate(entry) {
   if (typeof DecompressionStream === "undefined") throw new EpubError("old", "This browser is too old to read EPUB details.");
   const stream = new Blob([entry.raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function deflate(data) {
+  try {
+    const stream = new Blob([data]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    return { method: 8, raw: new Uint8Array(await new Response(stream).arrayBuffer()) };
+  } catch { return { method: 0, raw: data }; }            // stored without compression is fine, too
 }
 
 const parseXml = (bytes) => {
@@ -113,6 +122,83 @@ async function previewText(opf, opfDir, get) {
   return size < 200 ? { html: "", complete: true } : { html: html.join("\n"), complete };
 }
 
+// ---------------------------------------------------------------- Reparieren
+
+const ATTRS = `(?:[^<>"']|"[^"<]*"|'[^'<]*')*`;
+const IMG = new RegExp(`<img\\b(${ATTRS})>(?:\\s*</img\\s*>)?`, "gi"), BODY = new RegExp(`<body\\b(${ATTRS})>`, "i");
+const LINK = /(\s(?:xlink:)?(?:href|src)\s*=\s*)(["'])([^"'#]*)#([^"']+)\2/gi;
+const NOT_MARKUP = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+const LANGUAGE = /^(?!und\b|mul\b|zxx\b)[a-z]{2,3}(-[a-z0-9]{1,8})*$/i;
+
+/** Replaces in the markup only: comments, CDATA, scripts and styles stay as they are. */
+function replaceOutside(t, what, by) {
+  let out = "", at = 0;
+  for (const m of t.matchAll(NOT_MARKUP)) { out += t.slice(at, m.index).replace(what, by) + m[0]; at = m.index + m[0].length; }
+  return out + t.slice(at).replace(what, by);
+}
+
+/** All letters of a page, and whether it is well-formed. Both have to be the same after a repair. */
+function letters(t) {
+  const xml = new DOMParser().parseFromString(t, "application/xhtml+xml"), bad = xml.getElementsByTagName("parsererror").length > 0;
+  return bad + (bad ? new DOMParser().parseFromString(t, "text/html").body : xml.documentElement).textContent.replace(/\s+/g, "");
+}
+
+/** What Send to Kindle is known to stumble over (the list is that of github.com/innocenat/kindle-epub-fix):
+ *  a page that doesn't state its character set is read as Latin-1, so "Käthe" arrives as "KÃ¤the"; and a book is refused
+ *  if it names no language, if a link points to the id of a <body>, or if a picture has no source.
+ *  Changes only the text files concerned and returns how many that were. */
+async function repair(byName, opf, opfPath, opfDir) {
+  const items = [...opf.getElementsByTagNameNS("*", "item")];
+  const paths = (type) => items.filter((i) => type.test(i.getAttribute("media-type") || "")).map((i) => { try { return resolve(opfDir, i.getAttribute("href") || ""); } catch { return ""; } });
+  const pages = new Set(paths(/^(application\/xhtml\+xml|text\/html|text\/x-oeb1-document)$/)), texts = new Map(), bodies = new Map();
+  for (const name of new Set([opfPath, ...pages, ...paths(/^application\/x-dtbncx\+xml$/)])) {
+    if (!byName.has(name)) continue;
+    try { texts.set(name, new TextDecoder("utf-8", { fatal: true }).decode(await inflate(byName.get(name)))); } catch { /* another character set: hands off */ }
+  }
+  for (const name of pages) {
+    const id = /(?:^|\s)id\s*=\s*(["'])([^"']+)\1/i.exec(BODY.exec((texts.get(name) || "").replace(NOT_MARKUP, ""))?.[1] || "");
+    if (id) bodies.set(name, id[2]);
+  }
+  let changed = 0;
+  for (const [name, old] of texts) {
+    let t = old.trimStart();
+    if (name === opfPath) t = nameLanguage(t, opf, () => sampleOf(texts, pages));
+    if (pages.has(name)) t = replaceOutside(t, IMG, (all, attrs) => {
+      if (/(?:^|\s)src\s*=\s*(?:"\s*[^"\s]|'\s*[^'\s]|[^"'\s])/i.test(attrs)) return all;
+      const id = /(?:^|\s)id\s*=\s*("[^"]*"|'[^']*')/i.exec(attrs)?.[1];
+      return id ? `<span id=${id}></span>` : "";             // something may link to it
+    });
+    if (bodies.size) t = replaceOutside(t, LINK, (all, attr, q, path, id) => {
+      const here = encodeURIComponent(name.split("/").pop()).replace(/'/g, "%27");
+      try { return bodies.get(path ? resolve(name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "", path) : name) === id ? `${attr}${q}${path || here}${q}` : all; } catch { return all; }
+    });
+    if (name !== opfPath && t !== old.trimStart() && letters(t) !== letters(old.trimStart())) t = old.trimStart();     // not at the price of a single letter
+    const head = /^<\?xml\s[^?]*\?>/i.exec(t)?.[0];
+    if (!head) t = `<?xml version="1.0" encoding="utf-8"?>\n${t}`;
+    else if (!/\sencoding\s*=/i.test(head)) t = head.replace(/(\sversion\s*=\s*(["'])[^"']*\2)|\s*\?>$/, (m, v) => (v ? `${v} encoding="utf-8"` : ' version="1.0" encoding="utf-8"?>')) + t.slice(head.length);
+    if (t === old) continue;
+    const data = enc.encode(t), e = byName.get(name);
+    Object.assign(e, await deflate(data), { crc: crc32(data), usize: data.length });
+    changed++;
+  }
+  return changed;
+}
+
+/** Enough of the book's text to tell its language. (Not the preview: that has only the headings if the text isn't in paragraphs.) */
+function sampleOf(texts, pages) {
+  let s = "";
+  for (const n of pages) if ((s += (texts.get(n) || "").replace(NOT_MARKUP, " ").replace(/<head\b[\s\S]*?<\/head\s*>|<[^>]+>/gi, " ")).length > 60000) break;
+  return s;
+}
+
+function nameLanguage(t, opf, sample) {
+  const el = [...opf.getElementsByTagNameNS(DC, "language")], now = el[0]?.textContent.trim() || "";
+  if (LANGUAGE.test(now)) return t;
+  const lang = LANGUAGE.test(now.replace(/_/g, "-")) ? now.replace(/_/g, "-") : detectLanguage([["para", { text: sample() }]]);
+  const out = t.replace(/<((?:[\w-]+:)?language)\b([^>]*?)(?:\/>|>[^<]*<\/\1\s*>)/, `<$1$2>${lang}</$1>`);
+  return el.length ? out : t.replace(/<\/((?:[\w-]+:)?)metadata\s*>/, `<dc:language xmlns:dc="${DC}">${lang}</dc:language></$1metadata>`);
+}
+
 // ---------------------------------------------------------------- Prüfen
 
 export async function inspectEpub(file) {
@@ -163,12 +249,17 @@ export async function inspectEpub(file) {
     }
   } catch { /* ohne Cover */ }
 
-  // Container reparieren, falls nötig
+  let preview = { html: "", complete: true };
+  if (!fixedLayout) try { preview = await previewText(opf, opfDir, get); } catch { /* ohne Vorschau */ }
+
+  // Inhalt und Container reparieren, falls nötig
+  let mended = 0;
+  try { mended = await repair(byName, opf, opfPath, opfDir); } catch (e) { console.warn("EPUB left as it is:", e); }
   const first = entries[0];
   const mimeOk = first && first.name === "mimetype" && first.method === 0;
   const hasJunk = entries.some((e) => JUNK.test(e.name));
   let out = file, repaired = false;
-  if (!mimeOk || hasJunk) {
+  if (!mimeOk || hasJunk || mended) {
     const mime = enc.encode("application/epub+zip");
     const list = [{ name: "mimetype", data: mime, method: 0, crc: crc32(mime), usize: mime.length }];
     for (const e of entries) {
@@ -180,9 +271,6 @@ export async function inspectEpub(file) {
   } else if (file.type !== "application/epub+zip") {
     out = new File([file], file.name, { type: "application/epub+zip" });
   }
-
-  let preview = { html: "", complete: true };
-  if (!fixedLayout) try { preview = await previewText(opf, opfDir, get); } catch { /* ohne Vorschau */ }
 
   return { file: out, title, author, cover, fixedLayout, repaired, preview, lang: text("language")[0] || "", size: out.size };
 }

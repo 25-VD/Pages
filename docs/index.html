@@ -25,24 +25,35 @@
   <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preload" href="fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=7">
-  <script type="module" src="app.js?v=7"></script>
+  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="modulepreload" href="converter.js?v=8">
+  <link rel="modulepreload" href="layout.js?v=8">
+  <link rel="modulepreload" href="epub.js?v=8">
+  <link rel="modulepreload" href="epubin.js?v=8">
+  <link rel="modulepreload" href="reader.js?v=8">
+  <link rel="modulepreload" href="cover.js?v=8">
+  <link rel="modulepreload" href="title.js?v=8">
+  <link rel="modulepreload" href="amazon.js?v=8">
+  <script type="module" src="app.js?v=8"></script>
   <script>
     // Did an old or incomplete copy of the program start? Then fetch every part again, once.
     window.addEventListener("load", function () {
-      var WANT = "7", KEY = "fetched-again-for-" + WANT, tried = "1";
+      var WANT = "8", KEY = "fetched-again-for-" + WANT, tried = "1";
       if (window.__appVersion === WANT) return;
       try { tried = sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, "1"); } catch (e) { /* private mode */ }
       if (tried) {
         document.querySelector(".lead").textContent = "This page needs a newer browser. Please update yours. On an iPhone or iPad, update iOS.";
         return;
       }
-      var jobs = performance.getEntriesByType("resource").map(function (r) { return r.name; })
-        .filter(function (u) { return u.indexOf(location.origin + "/") === 0; })
-        .map(function (u) { return fetch(u, { cache: "reload" }); });
-      if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
-      if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.update(); })); }));
-      Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
+      var urls = performance.getEntriesByType("resource").map(function (r) { return r.name; }).concat(new URL("app.js?v=" + WANT, location.href).href)
+        .filter(function (u) { return u.indexOf(location.origin + "/") === 0; });
+      Promise.all(urls.map(function (u) { return fetch(u, { cache: "reload" }).then(function (r) { if (!r.ok) throw r.status; }); }))
+        .then(function () { return navigator.serviceWorker && navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }); })
+        .then(function () { return window.caches && caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }); })
+        .then(function () { location.reload(); }, function () {        // no connection: keep what is stored and say what is wrong
+          try { sessionStorage.removeItem(KEY); } catch (e) { /* private mode */ }
+          document.querySelector(".lead").textContent = "This page didn’t load completely. Check your connection, then load it again.";
+        });
     });
   </script>
 </head>
@@ -52,6 +63,12 @@
   <a class="mark" href="./">PDF to Kindle</a>
   <button class="pill" id="kindle-open" type="button">Get my Kindle email</button>
 </header>
+
+<aside class="inapp" id="inapp" hidden>
+  <p>Opened inside another app? Its browser can’t save books.</p>
+  <a class="btn primary" id="inapp-open">Open in my browser</a>
+  <button class="link" id="inapp-copy" type="button">Copy the link</button>
+</aside>
 
 <main class="stage" id="stage">
   <input class="vh" id="file" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub" multiple aria-label="Choose a PDF or EPUB">
@@ -91,7 +108,10 @@
     <section class="pane" data-pane="error" hidden>
       <h1 id="err-title" tabindex="-1"></h1>
       <p class="lead" id="err-text"></p>
+      <form class="unlock" id="unlock" hidden><input id="pdf-pass" type="password" autocomplete="off" aria-label="Password of the PDF" placeholder="Password"><button class="btn primary" type="submit">Unlock</button></form>
       <div class="actions">
+        <button class="btn primary" id="err-next" type="button" hidden></button>
+        <button class="btn primary" id="err-again" type="button" hidden>Try again</button>
         <label class="btn primary" for="file" id="err-choose">Choose another file</label>
         <button class="btn" id="send-original" type="button" hidden>Send the PDF as it is</button>
       </div>
@@ -114,6 +134,7 @@
           <div class="page view" id="view" lang="en"></div>
           <img class="page still" id="still" alt="" hidden>
           <p class="page drop" aria-hidden="true">Let go, I’ll take it from here.</p>
+          <p class="page drop sorry" aria-hidden="true">Hm. That didn’t work.</p>
           <button class="zone prev" id="prev" type="button" aria-label="Previous page"></button>
           <button class="zone next" id="next" type="button" aria-label="Next page"></button>
           <div class="foot" id="foot">
@@ -127,7 +148,7 @@
       <div class="tools" id="tools" hidden>
         <button type="button" id="smaller" aria-label="Smaller text"><span style="font-size:.8em">A</span></button>
         <button type="button" id="bigger" aria-label="Larger text"><span style="font-size:1.25em">A</span></button>
-        <button type="button" id="face" aria-label="Serif typeface. Change it">Serif</button>
+        <button type="button" id="face" aria-label="Font: serif. Change it" style="font-family:var(--book)">Font</button>
       </div>
       <div class="tools swap" id="swap" hidden><button type="button" id="cover-btn">New cover</button></div>
     </div>
@@ -143,13 +164,14 @@
     </details>
     <details>
       <summary>Which PDFs work well?</summary>
-      <p>Novels, non-fiction, papers and reports. Sheet music, forms, comics and pages full of tables or formulas are better left as PDF. Scans are photos of pages, so there is no text in them that could reflow.</p>
+      <p>Novels, non-fiction, papers and reports, tables with lines included. Sheet music, forms, comics and pages full of formulas are better left as PDF. Scans are photos of pages, so there is no text in them that could reflow.</p>
     </details>
     <details id="missing">
       <summary>My book didn’t arrive</summary>
       <p>It can take a few minutes, and the Kindle has to be on Wi-Fi.</p>
-      <p>Sent by email? Amazon only accepts mail from addresses you approved. Check the <a class="amazon-prefs" target="_blank" rel="noopener">list on Amazon</a> under <b class="lbl-section">Personal Document Settings</b>.</p>
-      <p>Is the file over 20 MB? Mail apps like to turn those into download links, which Amazon ignores. Use Amazon’s <a class="amazon-upload" target="_blank" rel="noopener">Send to Kindle page</a> instead.</p>
+      <p>Sent by email? Look in your own inbox. Amazon may have asked you to confirm the book. Tap the button in that mail within 48 hours, or it won’t come.</p>
+      <p>No mail from Amazon? It only accepts books from addresses you approved. Check the <a class="amazon-prefs" target="_blank" rel="noopener">list on Amazon</a> under <b class="lbl-section">Personal Document Settings</b>, then send the book again.</p>
+      <p>Is the file over 15 MB? Mail apps like to turn those into download links, which Amazon ignores. Use Amazon’s <a class="amazon-upload" target="_blank" rel="noopener">Send to Kindle page</a> instead.</p>
     </details>
     <details>
       <summary>What happens to my file?</summary>
@@ -157,7 +179,7 @@
     </details>
     <details>
       <summary>Can I keep this as an app?</summary>
-      <p>On iPhone and iPad: tap Share, then <b>Add to Home Screen</b>. In Safari on a Mac: File, then <b>Add to Dock</b>. In Chrome: the install icon in the address bar.</p>
+      <p>On iPhone and iPad: tap Share, then <b>Add to Home Screen</b>. On Android: open the menu in Chrome, then <b>Add to Home screen</b>. In Safari on a Mac: File, then <b>Add to Dock</b>. In Chrome on a computer: the install icon in the address bar.</p>
     </details>
   </div>
   <footer>
@@ -170,20 +192,17 @@
   <form method="dialog" id="kindle-form" novalidate>
     <button class="x" type="button" data-close aria-label="Close"></button>
     <h2 id="kd-title" tabindex="-1">Get your Kindle email</h2>
-    <p class="new">Every Kindle has its own address. Whatever you email there lands on the device.</p>
+    <p class="new">Every Kindle has its own address.</p>
     <p class="old">Your books go here. Amazon only takes mail from senders on your <a class="amazon-prefs" target="_blank" rel="noopener">approved list</a>.</p>
     <ol class="steps">
       <li>
+        <p>On Amazon, open <b class="lbl-section">Personal Document Settings</b> and copy the address that ends in <mark>@kindle.com</mark></p>
+        <p>Also add your own email under <b class="lbl-approved">Approved Personal Document E-mail List</b>. Amazon only takes mail from that list.</p>
         <a class="btn primary amazon-prefs" id="amazon-go" target="_blank" rel="noopener">Sign in at Amazon</a>
-        <small>Opens Kindle settings on <select id="store" aria-label="Your Amazon store"></select> <span>We never see your password.</span></small>
+        <small>Opens <select id="store" aria-label="Your Amazon store"></select> <span>We never see your password.</span></small>
       </li>
       <li>
-        <p>There, open <b class="lbl-section">Personal Document Settings</b>.</p>
-        <p>Copy the address that ends in <mark>@kindle.com</mark></p>
-        <p>Add your own email to <b class="lbl-approved">Approved Personal Document E-mail List</b>. Amazon only takes mail from there.</p>
-      </li>
-      <li>
-        <label for="kindle"><span class="new">Paste your Kindle email</span><span class="old">Address</span></label>
+        <label for="kindle"><span class="new">Come back and paste it here</span><span class="old">Address</span></label>
         <span class="field"><input id="kindle" type="email" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="anna_x7@kindle.com" aria-describedby="kindle-err"><button type="button" id="paste">Paste</button></span>
         <small class="bad" id="kindle-err" role="alert"></small>
       </li>
@@ -196,8 +215,9 @@
 <dialog id="send-dialog" aria-labelledby="sd-title">
   <button class="x" type="button" data-close aria-label="Close"></button>
   <h2 id="sd-title" tabindex="-1">One last step</h2>
-  <p>Your book is in your downloads: <b id="sd-file"></b></p>
+  <p id="sd-saved">Your book is in your downloads: <b id="sd-file"></b></p>
   <div class="ways" id="ways"></div>
+  <p class="fine" id="sd-fine" hidden>Amazon may write back and ask you to confirm. Tap the button in that mail, or the book won’t come.</p>
 </dialog>
 
 <p id="toast" role="status" aria-live="polite"></p>

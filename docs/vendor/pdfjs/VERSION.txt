@@ -1,1 +1,7 @@
 pdf.js 6.4.299 (pdfjs-dist, legacy build) – Apache-2.0 – https://github.com/mozilla/pdf.js
+
+Eine Stelle in pdf.worker.min.mjs ist geändert: Weiche Trennzeichen (U+00AD) werden nicht mehr verworfen,
+damit der Konverter getrennte Wörter wieder zusammensetzen kann:
+  vorher:  if(l.isInvisibleFormatMark)continue;
+  jetzt:   if(l.isInvisibleFormatMark&&"\xad"!==o.unicode)continue;
+Beim Austauschen gegen eine neue Version von pdf.js diese Änderung wieder einbauen.

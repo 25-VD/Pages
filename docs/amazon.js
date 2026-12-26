@@ -32,6 +32,6 @@ export const uploadUrl = (store) => `https://www.${store}/sendtokindle`;
 /** What the two sections on the preferences page are called (amazon.de shows them in German). */
 export function labels(store) {
   return store === "amazon.de"
-    ? { section: "Persönliche Dokumente-Einstellungen", approved: "E-Mail-Liste für genehmigte persönliche Dokumente" }
-    : { section: "Personal Document Settings", approved: "Approved Personal Document E-mail List" };
+    ? { section: "Persönliche Dokumente-Einstellungen", approved: "E‑Mail‑Liste für genehmigte persönliche Dokumente" }
+    : { section: "Personal Document Settings", approved: "Approved Personal Document E‑mail List" };
 }
