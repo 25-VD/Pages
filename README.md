@@ -62,9 +62,9 @@ hochgeladen.
    antippen, sonst kommt es nicht an.
 
 Was mit einer PDF passiert: Kopfzeilen und Seitenzahlen verschwinden, Absätze, Kapitel und Listen
-werden erkannt (auch bei zwei Spalten), Fußnoten werden verlinkt. Tabellen mit Linien bleiben echte
-Tabellen, Bilder, Diagramme und alle übrigen Tabellen werden ausgeschnitten. Hat eine PDF ein
-Passwort, fragt die Seite danach. EPUBs gehen unverändert durch. Nur wenn etwas fehlt oder kaputt ist,
+werden erkannt (auch bei zwei Spalten), Fußnoten werden verlinkt. Tabellen mit Linien oder Streifen
+bleiben echte Tabellen, auch über mehrere Seiten, Bilder und Diagramme werden ausgeschnitten. Hat eine
+PDF ein Passwort, fragt die Seite danach. EPUBs gehen unverändert durch. Nur wenn etwas fehlt oder kaputt ist,
 woran Amazon hängen bleibt (Sprache, Angabe zum Zeichensatz, tote Links, überflüssige Dateien), wird
 genau das repariert. Bücher mit Kopierschutz und gescannte PDFs erkennt die Seite und sagt es.
 
@@ -77,7 +77,7 @@ unter `docs/fonts/`, sonst keine fremden Bibliotheken und keine Server-Aufrufe. 
 `docs/` die Versionsnummer erhöhen, sonst zeigen Browser noch alte Teile:
 
 ```bash
-./web-version.sh 10
+./web-version.sh 11
 ```
 
 ## Installation von GitHub (auf jedem Mac)

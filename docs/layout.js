@@ -421,25 +421,36 @@ function markFurniture(pages, body, D) {
         const steady = (o) => { const P = group.filter((c) => c.numbers.includes(o)).map((c) => c.p.no), a = Math.min(...P), z = Math.max(...P); return P.length >= need && P.length >= 0.5 * group.filter((c) => c.p.no >= a && c.p.no <= z).length; };
         // Überschriften ("5. März", "Psalm 5") zählen höchstens eine Nummer je Seite: Springt die Zählung nach vorn, fehlen leere Seiten. Bleibt sie zurück, muss die Zeile klein und die einzige Seitenzahl sein
         const mid = (o) => { const P = group.filter((c) => c.numbers.includes(o)).map((c) => c.p.no).sort((a, b) => a - b); return P[P.length >> 1]; }, ahead = (o, m) => (o - m) * (mid(o) - mid(m)) > 0;
-        const only = (c) => c.row.size < 0.98 * body && !c.p.lines.some((l) => !c.row.lines.includes(l) && PAGE_NUMBER.test(l.text) && (l.base < 0.15 * c.p.h || l.base > 0.85 * c.p.h));
+        const other = (c) => c.p.lines.find((l) => !c.row.lines.includes(l) && PAGE_NUMBER.test(l.text) && (l.base < 0.15 * c.p.h || l.base > 0.85 * c.p.h)), only = (c) => c.row.size < 0.98 * body && !other(c);
+        // Chronik: Die Jahreszahlen über den Seiten springen, während die Seitenzahl auf denselben Seiten durchzählt
+        const count = (c) => +PAGE_NUMBER.exec(other(c)?.text || "")?.[1] - c.p.no, years = offsets.size > 1 && group.every((c) => /^(?:1\d|20)\d\d$/.test(c.row.text) && count(c) === count(group[0]));
         const good = [...offsets].sort((a, b) => b[1] - a[1]).map(([o]) => o).filter((o, i, A) => i === 0 || (steady(o) && (ahead(o, A[0]) || group.every((c) => !c.numbers.includes(o) || only(c)))));
         for (const c of group) c.off = good.find((o) => c.numbers.includes(o));
         for (const c of group) {
           // Nur die Seitenzahl herausnehmen: "Kapitel 3" steht als Kolumnentitel auf mehreren Seiten, als Überschrift nur einmal
           const m = c.off === undefined ? 0 : offsets.get(c.off), off = c.off;
-          c.own = c.row.size > 1.12 * body || step(c.row.text) === off + c.p.no;      // Überschrift, deren Nummer nur zufällig mit den Seiten zählt
+          c.own = years || c.row.size > 1.12 * body || step(c.row.text) === off + c.p.no;      // Überschrift, deren Nummer nur zufällig mit den Seiten zählt
           c.key = c.row.text.toLowerCase().replace(m >= need && !c.own ? new RegExp(`(^|\\D)${off + c.p.no}(?!\\d)`) : /$^/, "$1#").replace(/[\s|•·–—-]+/g, " ").trim();
           if (c.key.length > 1) add(keys, c.key);
+        }
+        // Ein Seitenkopf wiederholt sich gleich auf den nächsten Seiten oder die Überschrift davor. "Übung 1" und "Montag" kommen erst wieder, wenn andere dazwischen standen: Überschriften
+        const at = new Map();
+        for (const c of group) { if (!at.has(c.key)) at.set(c.key, []); at.get(c.key).push(c.p.no); }
+        for (const c of group) {
+          const to = at.get(c.key).filter((o) => o !== c.p.no).sort((a, b) => Math.abs(a - c.p.no) - Math.abs(b - c.p.no))[0], d = Math.abs(to - c.p.no);
+          c.again = d <= 3 || (d > 3 && group.filter((x) => (x.p.no - c.p.no) * (x.p.no - to) < 0).length < 0.3 * (d - 1));
+          c.echo = side === "top" && c.key.length > 3 && pages.slice(Math.max(0, c.p.no - 3), c.p.no).some((q) => q.lines.some((l) => !l.out && l.size > 1.1 * c.row.size && normTitle(l.text) === normTitle(c.row.text)));
+          if (step(c.row.text) >= 0 && !c.again && !c.echo && !(offsets.get(c.off) >= need)) c.own = true;
         }
         const own = (c) => c.own || (side === "bottom" && (keys.get(c.key) || 0) < 2 && /^\D{0,2}\d{1,3}\D.*\p{L}.*[.!?]["“”»)]*$/u.test(c.row.text));    // Fußnote mit normal gesetzter Zahl
         const unique = group.length >= 3 && group.every((c) => c.row.size >= 0.98 * body) && [...keys.values()].every((v) => v < 2);       // ein Kolumnentitel ist kleiner oder wiederholt sich, Überschriften nie
         const counted = (c) => c.off !== undefined && offsets.get(c.off) >= need && !own(c) && (!unique || PAGE_NUMBER.test(c.row.text));
-        const sure = (c) => counted(c) || (n >= 3 && (keys.get(c.key) || 0) >= 2 && !own(c));
+        const sure = (c) => counted(c) || c.echo || (n >= 3 && c.again && (keys.get(c.key) || 0) >= 2 && !own(c));
         const share = group.filter(sure).length / group.length;
         if (group.length >= need && share >= 0.6) group.forEach((c) => { drop(c.row); if ((keys.get(c.key) || 0) >= 2) gone.add(c.key); });
         else group.forEach((c) => {
-          if ((counted(c) && PAGE_NUMBER.test(c.row.text)) || (keys.get(c.key) || 0) >= Math.max(3, 0.25 * n)) drop(c.row);
-          else kept.push(c);
+          if ((counted(c) && PAGE_NUMBER.test(c.row.text)) || c.echo || (c.again && (keys.get(c.key) || 0) >= Math.max(3, 0.25 * n))) drop(c.row);
+          else { kept.push(c); if (years || (!c.again && ((keys.get(c.key) || 0) > 1 || step(c.row.text) >= 0))) c.row.lines.forEach((l) => { l.head = true; }); }
         });
       }
     }
@@ -447,14 +458,14 @@ function markFurniture(pages, body, D) {
   for (const c of kept) if (gone.has(c.key)) drop(c.row);                 // derselbe Kolumnentitel, auf einzelnen Seiten etwas versetzt
 
   // 2) ganz am Rand: einzelne Seitenzahlen und Zeilen, die auf vielen Seiten gleich sind
-  const counts = new Map(), small = new Map(), forms = new Map();
+  const counts = new Map(), small = new Map(), where = new Map();
   const inMargin = (l, p) => l.base + 0.2 * l.size < MARGIN * p.h || l.base - 0.8 * l.size > (1 - MARGIN) * p.h;
   for (const p of pages) {
     const seen = new Set();
     for (const l of p.lines) if (!l.out && inMargin(l, p)) {
       const k = normKey(l.text);
       seen.add(k);
-      forms.set(k, (forms.get(k) || new Set()).add(l.text));
+      where.set(l.text, [...(where.get(l.text) || []), p.no]);
       small.set(k, (small.has(k) ? small.get(k) : true) && l.size < body * 0.92);
     }
     for (const k of seen) add(counts, k);
@@ -463,7 +474,7 @@ function markFurniture(pages, body, D) {
   for (const p of pages) for (const l of p.lines) {
     if (l.out || !inMargin(l, p)) continue;
     const k = normKey(l.text), c = counts.get(k) || 0;
-    if (step(l.text) >= 0 && forms.get(k).size === c) continue;             // "Tag 1", "Tag 2" …: jede Nummer nur einmal, also Überschriften
+    if (l.head || (step(l.text) >= 0 && !where.get(l.text).some((o) => o !== p.no && Math.abs(o - p.no) <= 3))) continue;      // "Tag 1", "Tag 2" …: keine Nummer steht auf den nächsten Seiten noch einmal, also Überschriften
     if (PAGE_NUMBER.test(l.text) || (n >= 4 && c >= threshold) || (c >= 2 && small.get(k))) { l.out = "furniture"; removed++; }
   }
   return removed;
@@ -478,25 +489,42 @@ function setFrames(pages, body) {
     const L = pages.filter((p) => p.no % 2 === odd).flatMap((p) => p.lines.filter(isBody));
     return L.length >= 20 ? edges(L) : null;
   });
+  // einspaltige Seite: eigener Rand nur, wenn sie klar vom Rest abweicht (andere Ränder), sonst der Rand des ganzen Buchs
+  const frame = (p, B) => {
+    const own = B.length >= 10 ? edges(B) : null, both = doc[p.no % 2] || doc[1 - (p.no % 2)];
+    return own && (!both || (own.firm && Math.abs(own.right - both.right) > 1.5 * body)) ? own : both || own || edges(p.lines.filter((l) => !l.out));
+  };
+  // Ränder einer Spalte: nur aus Zeilen, die ganz in ihr stehen, und aus allen Seiten mit denselben Spalten. Im Flattersatz reicht auf einer Seite oft keine Zeile bis an den Rand,
+  // und bei den kurzen Zeilen enden leicht zufällig einige an derselben Stelle: Blocksatz ist es nur, wenn kaum eine Zeile weiter reicht
+  const own = new Map();
+  for (const p of pages) {
+    const B = p.lines.filter(isBody);
+    p.cols = splitColumns(B, p);
+    if (p.cols.length > 1) for (const c of p.cols) { const C = B.filter((l) => inColumn(l, c) && l.x0 > c.from - 3 && l.x1 < c.to + 3); own.set(c, C.length >= 4 ? C : B); Object.assign(c, edges(own.get(c), 0.2)); }
+  }
+  const split = pages.filter((p) => p.cols.length > 1), groups = [];
+  for (const p of split) { const g = groups.find(([q]) => q.cols.length === p.cols.length && q.cols.every((c, i) => Math.abs(c.left - p.cols[i].left) < 2)); if (g) g.push(p); else groups.push([p]); }
+  for (const g of groups) g[0].cols.forEach((_, i) => { const { right } = edges(g.flatMap((p) => own.get(p.cols[i])), 0.2); for (const p of g) if (!p.cols[i].firm) p.cols[i].right = Math.max(p.cols[i].right, right); });
+  if (split.length) for (const p of pages) if (p.cols.length < 2) { const B = p.lines.filter(isBody); if (!fullLines(B, frame(p, B).right)) p.cols = borrowColumns(p, B, split) || p.cols; }
   for (const p of pages) {
     const L = p.lines.filter((l) => !l.out);
     const B = L.filter(isBody);
-    p.cols = splitColumns(B, p);
     if (p.cols.length > 1) {
-      for (const c of p.cols) Object.assign(c, edges(B.filter((l) => inColumn(l, c)).length >= 4 ? B.filter((l) => inColumn(l, c)) : B));
       for (const l of L) l.col = 0;
+      // Letzte, kurze Zeile einer Bildunterschrift oder Zusammenfassung über die ganze Breite: direkt darunter, gleich gesetzt, und danach kommt ein größerer Abstand
+      const endsBlock = (l) => L.some((a) => a.col === -1 && l.base > a.base && l.base - a.base < 1.5 * l.size && Math.abs(a.size - l.size) < 0.3 && (Math.abs(a.x0 - l.x0) < 3 || (LABEL.test(a.text) && l.x0 > a.x0 && l.x0 - a.x0 < 8 * l.size))
+        && !L.some((n) => n !== l && n.base > a.base + 1 && n.base - l.base < 1.2 * (l.base - a.base) && n.x0 < l.x1 + 3 * l.size && n.x1 > l.x0));
       for (const l of [...L].sort((a, b) => a.base - b.base)) {
-        const across = p.cols.slice(1).some((x) => l.x0 < x.from - 3 && l.x1 > x.from + 3)           // Titelzeile über beide Spalten; ihre kürzere Folgezeile gehört dazu
-          || (Math.abs(l.size - body) > 0.12 * body && L.some((a) => a.col === -1 && a.base < l.base && l.base - a.base < 1.6 * l.size && Math.abs(a.size - l.size) < 0.4 && a.bold === l.bold && Math.abs(a.x0 - l.x0) < 3));
+        const across = p.cols.slice(1).some((x) => (l.x0 < x.from - 3 && l.x1 > x.from + 3) || Math.abs(l.x0 + l.x1 - 2 * x.from) < l.size)           // Titelzeile über beide Spalten oder Seitenzahl in der Mitte; ihre kürzere Folgezeile gehört dazu
+          || (Math.abs(l.size - body) > 0.12 * body && L.some((a) => a.col === -1 && a.base < l.base && l.base - a.base < 1.6 * l.size && Math.abs(a.size - l.size) < 0.4 && a.bold === l.bold && Math.abs(a.x0 - l.x0) < 3))
+          || endsBlock(l);
         const c = across ? null : p.cols.find((x) => inColumn(l, x));
         l.col = c ? p.cols.indexOf(c) : -1;
         l.colL = c ? c.left : Math.min(...p.cols.map((x) => x.left));
         l.colR = c ? c.right : Math.max(...p.cols.map((x) => x.right));
       }
     } else {
-      const own = B.length >= 10 ? edges(B) : null, both = doc[p.no % 2] || doc[1 - (p.no % 2)];
-      // eigene Seite nur, wenn sie klar vom Rest abweicht (andere Ränder), sonst der Rand des ganzen Buchs
-      const e = own && (!both || (own.firm && Math.abs(own.right - both.right) > 1.5 * body)) ? own : both || own || edges(L);
+      const e = frame(p, B);
       for (const l of L) { l.col = 0; l.colL = e.left; l.colR = Math.max(e.right, 0); }
       if (p.web) putBack(p);
     }
@@ -530,10 +558,10 @@ function putBack(p) {
   }
 }
 
-function edges(lines) {
+function edges(lines, beyond = 1) {
   if (!lines.length) return { left: 0, right: 0, firm: false };
   const right = mode(lines.map((l) => l.x1), 2.5), left = mode(lines.map((l) => l.x0), 2.5);
-  const firm = right.share >= 0.2 && right.count >= 4;                    // Blocksatz: viele Zeilen enden an derselben Stelle
+  const firm = right.share >= 0.2 && right.count >= 4 && lines.filter((l) => l.x1 > right.value + 3).length <= beyond * lines.length;      // Blocksatz: viele Zeilen enden an derselben Stelle
   return { left: left.value, right: firm ? right.value : percentile(lines.map((l) => l.x1), 0.97), firm };
 }
 
@@ -563,8 +591,8 @@ function justifiedColumns(lines, page) {
 function splitColumns(lines, page) {
   const whole = [{ from: 0, to: page.w }];
   if (lines.length < 14) return whole;
-  const justified = justifiedColumns(lines, page);
-  if (justified) return justified;
+  const justified = justifiedColumns(lines, page), covered = coveredColumns(lines);
+  if (justified && justified.length > covered.length) return justified;      // im Flattersatz enden manchmal zufällig genug Zeilen an derselben Stelle, dann fehlt hier eine Spalte
   const step = 2, cover = new Array(Math.ceil(page.w / step) + 1).fill(0);
   for (const l of lines) for (let x = Math.max(0, Math.floor(l.x0 / step)); x <= Math.min(cover.length - 1, Math.floor(l.x1 / step)); x++) cover[x]++;
   const x0 = Math.min(...lines.map((l) => l.x0)), x1 = Math.max(...lines.map((l) => l.x1));
@@ -574,12 +602,61 @@ function splitColumns(lines, page) {
     let j = i;
     while (cover[j] <= 0.06 * lines.length && j * step < x1) j++;
     const mid = ((i + j - 1) / 2) * step, L = lines.filter((l) => l.x1 < mid + 3).length, R = lines.filter((l) => l.x0 > mid - 3).length;
-    if ((j - i) * step >= 6 && L >= 0.18 * lines.length && R >= 0.18 * lines.length) cuts.push(mid);
+    if ((j - i) * step >= 6 && L >= 0.18 * lines.length && R >= 0.18 * lines.length) cuts.push(between(lines, Math.min(...lines.filter((l) => l.x0 > mid - 3).map((l) => l.x0)), mid));
     i = j;
   }
+  if (covered.length > cuts.length) cuts.splice(0, cuts.length, ...covered);
   if (!cuts.length) return whole;
   const bounds = [0, ...cuts, page.w];
   return bounds.slice(1).map((to, i) => ({ from: bounds[i], to }));
+}
+
+/** Mitte der Lücke links von einer Spalte, die bei start beginnt: Im Flattersatz reichen einzelne Zeilen fast bis zu ihr. */
+const between = (lines, start, mid) => { const ends = lines.filter((l) => l.x1 < start - 3).map((l) => l.x1); return ends.length ? (start + Math.max(...ends)) / 2 : mid; };
+
+/**
+ * Flattersatz mit einer langen Bildunterschrift, Tabelle oder Zusammenfassung über die ganze Breite: Die Lücke ist nicht leer, aber rechts von ihr beginnen viele Zeilen an derselben Stelle.
+ * Spalten sind es nur, wenn sie nebeneinander stehen und Fließtext enthalten. Listen, Lebensläufe, Verzeichnisse und Tabellen sind das nicht.
+ */
+function coveredColumns(lines) {
+  const left = Math.min(...lines.map((l) => l.x0)), width = Math.max(...lines.map((l) => l.x1)) - left;
+  const starts = [];
+  let rest = lines.filter((l) => l.x0 > left + 0.18 * width && l.x0 < left + 0.82 * width);
+  while (rest.length > 3) {
+    const { value } = mode(rest.map((l) => l.x0), 2.5), at = rest.filter((l) => Math.abs(l.x0 - value) <= 2.5), start = Math.min(...at.map((l) => l.x0));
+    rest = rest.filter((l) => !at.includes(l));
+    const over = lines.filter((l) => l.x0 < start - 3 && l.x1 > start - 6);
+    if (at.length > 2 && over.length < 0.65 * lines.length && over.filter((l) => l.x1 < start + 3).length < 2 && starts.every((x) => Math.abs(x - start) > 0.12 * width)) starts.push(start);      // knapp daneben: eingerückte erste Zeilen derselben Spalte
+  }
+  starts.sort((a, b) => a - b);
+  const cols = [left, ...starts].map((x, i) => lines.filter((l) => l.x0 > x - 3 && l.x1 < (starts[i] ?? Infinity) - 6));
+  const beside = (A, B) => { const [few, many] = A.length < B.length ? [A, B] : [B, A]; return few.filter((l) => many.some((o) => Math.abs(o.base - l.base) < 0.7 * l.size)).length >= 0.5 * few.length; };
+  return starts.length && cols.every((c, i) => c.length > 4 && fullLines(c) && (!i || (beside(cols[i - 1], c) && !sameRows(cols[i - 1], c)))) ? starts.map((x) => between(lines, x)) : [];
+}
+
+/** Fließtext: Fast jede Zeile ohne Satzende ist voll, das nächste Wort hätte nicht mehr gepasst. Und er geht oft klein weiter, Zutaten und Verzeichnisse beginnen jede Zeile groß oder mit einer Zahl. */
+function fullLines(lines, right = Math.max(...lines.map((l) => l.x1))) {
+  const L = [...lines].sort((a, b) => a.base - b.base), open = L.map((l, i) => [l, L[i + 1]]).filter(([a, b]) => b && b.base - a.base > 0.8 * a.size && b.base - a.base < 2 * a.size && !ended(a));
+  return open.length >= 2 && open.filter(([, b]) => /^[^\p{L}\p{N}]*[\p{Ll}\p{Lo}]/u.test(b.text)).length >= 0.25 * open.length
+    && open.filter(([a, b]) => /[-\u2010\u00ad]$/.test(a.text) || right - a.x1 < b.firstWord + 0.6 * a.size).length >= 0.8 * open.length;
+}
+
+/** Tabelle ohne Linien: Die Einträge beginnen links und rechts auf derselben Höhe. */
+function sameRows(A, B) {
+  const tops = (C) => { const L = [...C].sort((a, b) => a.base - b.base), gaps = L.slice(1).map((l, i) => l.base - L[i].base), pitch = percentile(gaps, 0.25); return L.slice(1).filter((l, i) => gaps[i] > 1.2 * pitch).map((l) => l.base); };
+  const [few, many] = [tops(A), tops(B)].sort((a, b) => a.length - b.length);
+  return few.length > 1 && few.filter((y) => many.some((z) => Math.abs(y - z) < 2)).length >= 0.7 * few.length;
+}
+
+/** Letzte Seite, nur links beschrieben, oder ein kurzer Rest unter einem Bild: Stehen die Zeilen in den Spalten einer benachbarten Seite und sind sie dort voll, gelten deren Spalten auch hier. */
+function borrowColumns(p, lines, split) {
+  const away = (q) => Math.abs(q.no - p.no), near = split.filter((q) => Math.abs(q.w - p.w) < 2 && away(q) < 4).sort((a, b) => away(a) - away(b));
+  const fits = (l, c) => l.x0 > c.left - 3 && l.x0 < c.left + 0.4 * (c.right - c.left) && l.x1 < c.to;
+  const q = near.find(({ cols, no }) => {
+    const own = lines.filter((l) => !cols.slice(1).some((c) => l.x0 < c.from - 3 && l.x1 > c.from + 3));       // ohne die Zeilen über die ganze Breite
+    return own.length >= 0.5 * lines.length && own.filter((l) => cols.some((c) => fits(l, c))).length >= 0.9 * own.length && cols.some((c) => { const C = own.filter((l) => fits(l, c)); return fullLines(C, c.right) || (own.length < 4 && no === p.no - 1 && C.some((l) => l.x1 - l.x0 > 0.8 * (c.right - c.left))); });
+  });
+  return q && q.cols.map((c) => ({ ...c }));
 }
 
 /** Hätte das erste Wort der nächsten Zeile noch gepasst? Dann war der Umbruch gewollt. */
@@ -750,7 +827,7 @@ function pageItems(p, ctx) {
   const lines = p.lines.filter((l) => !l.out);
   const items = [];
   if (p.picture) return [["page", p.no]];                                  // Grafikseite: als Bild
-  const pics = [...(p.keep || [])].sort((a, b) => a.bbox[1] - b.bbox[1]);
+  const pics = [...(p.keep || [])].sort((a, b) => (Math.abs(a.bbox[1] - b.bbox[1]) > 6 ? a.bbox[1] - b.bbox[1] : a.bbox[0] - b.bbox[0]));
   const flushPics = (y) => { while (pics.length && pics[0].bbox[1] < y) items.push(["pic", pics.shift()]); };
 
   if (isDisplayPage(p, lines, ctx)) {                                      // Titelei, Widmung, Impressum: Zeilen lassen
@@ -852,7 +929,7 @@ function makeBlocks(lines, ctx) {
     let k = i;
     while (lines[k + 1]?.col === lines[i].col && Math.abs(lines[k + 1].x0 - lines[i].x0) < 2 && lines[k + 1].base > lines[k].base && lines[k + 1].base - lines[k].base < 1.2 * ctx.lead(lines[k].size)) k++;
     const run = lines.slice(i, k + 1), right = Math.max(...run.map((l) => l.x1)), next = run.slice(1);
-    const prose = run.length > 2 && !run.some((l) => MARK.test(l.text) || BULLET.test(l.text) || /\S = \S|[{};]$|^[#$/]/.test(l.text)) && right - run[0].x0 > 0.55 * (run[0].colR - run[0].colL) && next.filter((l) => /^[^\p{L}]*\p{Ll}/u.test(l.text)).length >= 0.25 * next.length
+    const prose = run.length > 2 && !run.some((l) => MARK.test(l.text) || BULLET.test(l.text) || /\S = \S|[{}]$|^[#$/]/.test(l.text)) && run.filter((l) => l.text.endsWith(';')).length < 0.3 * run.length && right - run[0].x0 > 0.55 * (run[0].colR - run[0].colL) && next.filter((l) => /^[^\p{L}]*\p{Ll}/u.test(l.text)).length >= 0.25 * next.length
       && next.every((l, n) => /[-\u2010\u00ad]$/.test(run[n].text) || right - run[n].x1 < l.firstWord + 0.6 * l.size);      // jede Zeile ist voll: Fließtext, kein Gedicht, keine Liste, kein Programmtext
     return prose && isQuote(run, ctx) ? k : -1;
   };
@@ -877,6 +954,16 @@ function makeBlocks(lines, ctx) {
 function blockParas(lines, ctx) {
   const { body, lead, words } = ctx;
   const out = [];
+  // Mittig gesetzte Bildunterschrift: Jede Zeile beginnt woanders, aber alle haben dieselbe Mitte und gehören zusammen. Der Absatz darunter hat auch diese Mitte, seine Zeilen sind aber breiter
+  const mid = (l) => (l.x0 + l.x1) / 2, width = (l) => l.x1 - l.x0, same = (a, b) => b && Math.abs(a.x0 - b.x0) < 1 && Math.abs(a.x1 - b.x1) < 1;
+  const end = LABEL.test(lines[0].text) ? lines.findIndex((l, i) => i && (Math.abs(mid(l) - mid(lines[0])) > 2 || Math.abs(l.size - lines[0].size) > 0.3 || l.base - lines[i - 1].base > 1.5 * l.size
+    || width(l) > width(lines[i - 1]) + l.firstWord + 0.6 * l.size || (same(l, lines[i + 1]) && !same(l, lines[0])))) : 0, caption = lines.slice(0, end < 0 ? lines.length : end);
+  if (caption.length > 1 && caption.some((l) => Math.abs(l.x0 - lines[0].x0) > 3)) {
+    const para = new Para("p", lines[0].page);
+    caption.forEach((l) => para.addLine(l, words));
+    para.apart = true;
+    return [["para", para], ...(caption.length < lines.length ? blockParas(lines.slice(caption.length), ctx) : [])];
+  }
   const left = Math.min(...lines.map((l) => l.x0));
   const inside = (l) => l.x0 - left > 0.6 * body;
   const verse = isVerse(lines, ctx), inset = !verse && isQuote(lines, ctx), quote = inset && !MARK.test(lines[0].text);
@@ -926,7 +1013,7 @@ function blockParas(lines, ctx) {
       else if (gap > (done && Math.abs(l.size - body) < 0.6 ? ctx.wide : 1.4) * normal || MARK.test(l.text)) fresh = true;
       else if (hanging) fresh = inside(l) ? points.has(l) && (done || broke || prev.x0 - l.x0 > 0.5 * body) && looksLikeItem(l, prev) : broke || inside(prev) || BULLET.test(prev.text) || gap > 1.15 * pitch || (list && done) || (!lists && hangs(l));
       else if (broke) { fresh = true; hard = !done && !list; }
-      else if (inside(l) && done && (!inside(prev) || cur.lines.length === 1) && !(cur.kind === "li" && l.x0 - cur.first.x0 > 0.5 * body && !opens(l))) fresh = true;
+      else if (inside(l) && done && (!inside(prev) || cur.lines.length === 1 || prev.x0 - l.x0 > 0.5 * body) && !(cur.kind === "li" && l.x0 - cur.first.x0 > 0.5 * body && !opens(l))) fresh = true;
       else if (dash || (list && (done || l.x0 - prev.x0 > 0.5 * body || prev.x0 - l.x0 > 0.5 * body || cur.kind === "li") && looksLikeItem(l, prev))) fresh = true;
     }
     if (fresh) {
@@ -1147,6 +1234,7 @@ function tidyHeadings(items, ctx) {
 // ---------------------------------------------------------------- Über Seiten, Spalten und Bilder hinweg
 
 function joinParagraphs(items, ctx) {
+  const follows = (a, b) => a.page === b.page && b.base > a.base && b.base - a.base < 1.5 * b.size && Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0);      // steht direkt darunter
   // Nutzt das Buch Einzüge? Dann ist ein Absatz ohne Einzug oben auf einer neuen Seite eine Fortsetzung.
   const inner = [];
   let last = "h";
@@ -1163,6 +1251,9 @@ function joinParagraphs(items, ctx) {
     const d = items[i + 1]?.[0] === "pic" ? 1 : items[i - 1]?.[0] === "pic" ? -1 : 0;           // auf dieser Seite steht das Bild
     const runs = like(items[i - d], v) && [1, 2, 3].some((k) => like(items[i + k * d], v));
     if (LABEL.test(v.text) || (d && (CAPTION.test(v.text) || (v.first.size < 0.94 * ctx.body && !runs)))) v.caption = v.apart = true;
+    // Über alle Spalten gesetzt (Tabelle, Zusammenfassung): Der Text darunter läuft von Spalte zu Spalte weiter. Eine zu lange Zeile mitten im Text einer Spalte gehört dagegen zu ihr
+    const above = items[i - 1]?.[1]?.last, below = items[i + 1]?.[1]?.first;
+    if (v.first.col < 0 && !(above?.col >= 0 && follows(above, v.first)) && !(below?.col >= 0 && follows(v.last, below))) v.apart = true;
   });
   const usesIndent = inner.length >= 5 && inner.filter((v) => v.indent).length >= 0.6 * inner.length;
 
@@ -1180,7 +1271,7 @@ function joinParagraphs(items, ctx) {
         const u = a.last, v = b.first, x = (at, l) => at - l.colL;
         if (Math.abs(x(u.x0, u) - x(v.x0, v)) < 3 && x(v.edge ?? v.colR, v) - x(u.x1, u) < v.firstWord + 0.6 * u.size) { a.kind = "quote"; u.edge = u.x1; }
       }
-      if (a && !b.caption && flows(a.kind) && (b.kind === "p" || b.kind === a.kind) && !b.hard) {
+      if (a && !b.caption && flows(a.kind) && (b.kind === "p" || b.kind === a.kind) && !b.hard && (a.last.col < 0 === b.first.col < 0 || follows(a.last, b.first))) {
         const jumped = b.first.page !== a.last.page || b.first.col !== a.last.col || b.first.base < a.last.base - 2;
         const done = ended(a.last), broke = brokeOnPurpose(a.last, b.first), lower = isLower(b.text[0]);
         const list = BULLET.test(b.text) || DASH.test(b.text);

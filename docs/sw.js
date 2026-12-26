@@ -1,5 +1,5 @@
 // sw.js – Offline-Modus. Die Versionsnummer setzt ../web-version.sh.
-const VERSION = "9";
+const VERSION = "10";
 const CACHE = "pdf2kindle-v" + VERSION;
 const APP = ["styles.css", "app.js", "converter.js", "layout.js", "epub.js", "epubin.js", "reader.js", "cover.js", "title.js", "amazon.js",
   "vendor/pdfjs/polyfills.mjs", "vendor/pdfjs/pdf.worker.entry.mjs"].map((f) => `${f}?v=${VERSION}`);

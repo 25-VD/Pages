@@ -23,6 +23,8 @@ h1 { font-size: 1.6em; margin: 1.2em 0 0.8em; text-align: center; page-break-bef
 h2 { font-size: 1.3em; margin: 1.2em 0 0.6em; text-align: left; }
 h3 { font-size: 1.1em; margin: 1em 0 0.4em; text-align: left; }
 table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 0.9em; }
+table.wide { font-size: 0.7em; }
+table.wide td, table.wide th { padding: 0.2em; }
 td, th { border: 1px solid; padding: 0.25em 0.4em; vertical-align: top; text-align: left; font-weight: normal; }
 td p, th p { text-indent: 0; text-align: left; }
 div.bild { text-align: center; margin: 1em 0; text-indent: 0; }
@@ -81,7 +83,7 @@ function renderItems(items, counter, notes, onHeading) {
         return `<${tag}${n > 1 ? ` colspan="${n}"` : ""}>${c.map((q) => `<p>${q.html(link)}</p>`).join("")}</${tag}>`;
       };
       const top = rows.slice(0, head).map((row) => `<tr>${row.map(cell("th")).join("")}</tr>`), cols = `<colgroup>${widths.map((w) => `<col style="width: ${w}%"/>`).join("")}</colgroup>`;
-      for (let i = head; i === head || i < rows.length; i += long) html.push(`<table>${cols}${top.concat(rows.slice(i, i + long).map((row) => `<tr>${row.map(cell("td")).join("")}</tr>`)).join("\n")}</table>`);
+      for (let i = head; i === head || i < rows.length; i += long) html.push(`<table${rows[0].length > 7 ? ' class="wide"' : ""}>${cols}${top.concat(rows.slice(i, i + long).map((row) => `<tr>${row.map(cell("td")).join("")}</tr>`)).join("\n")}</table>`);
       first = true; last = "";
       continue;
     }

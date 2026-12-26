@@ -3,7 +3,7 @@
 // entsteht in layout.js.
 // Keine festen Schriftgrößen/-arten: Auf dem Kindle gelten die eigenen Einstellungen.
 
-import { structure, vocabulary, hyphenates, detectLanguage, noteText, normTitle, cellLines, Para } from "./layout.js?v=9";
+import { structure, vocabulary, hyphenates, detectLanguage, noteText, normTitle, cellLines, Para } from "./layout.js?v=10";
 
 const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\ufffd]/g;
 
@@ -97,7 +97,7 @@ function buildLines(frags, pno) {
     // LaTeX und Typst schreiben Striche als U+00AD: am Zeilenende eine Silbentrennung, sonst ein Bindestrich
     runs.forEach((r, i) => { r[0] = r[0].replace(/\u00ad(?=\s*$)/, i === runs.length - 1 ? "\u2010" : "-").replace(/\u00ad/g, "-"); });
     const text = runs.map((r) => r[0]).join("").trim();
-    if (text) lines.push({ runs, text, size, page: pno, x0: Math.min(...cur.frags.filter((f) => f.str.trim()).map((f) => f.x)), x1, base });
+    if (text) lines.push({ runs, text, size, page: pno, x0: Math.min(...cur.frags.filter((f) => f.str.trim()).map((f) => f.x)), x1, base, frags: cur.frags });
     cur = null;
   };
   for (const f of frags) {
@@ -284,7 +284,7 @@ function columnRules(boxes, r, body) {
  * rows = Zeilen aus Zellen. Zelle = Liste von Absätzen (Para) oder null, wenn die Zelle links davon bis hierher reicht. widths in Prozent, head = Zahl der Kopfzeilen.
  * Was kein sauberes Gitter ist (Diagramm, Formular, Koordinatensystem), bleibt Sache von figureRegions.
  */
-export function ruledTables(p, body, pno, vocab) {
+export function ruledTables(p, body, pno, vocab, before) {
   const seg = [];                                                          // v: senkrecht, at: Lage, a–z: Anfang und Ende, area: Kante einer Fläche statt einer Linie
   const long = (p.split || p.boxes).filter((b) => !b[4] && b[2] - b[0] <= 2.5 && b[3] - b[1] > 0.6 * body);     // Word zeichnet eine Linie in mehreren Stücken (Zellenrand oben, Rest)
   for (const b of p.split || p.boxes) {
@@ -295,8 +295,8 @@ export function ruledTables(p, body, pno, vocab) {
     else if (h <= 2.5 && w > 6) add(false, (b[1] + b[3]) / 2);
     else if (w > 6 && h > 0.6 * body) { add(true, b[0], true); add(true, b[2], true); add(false, b[1], true); add(false, b[3], true); }
   }
-  if (seg.length > 4000 && p.split) return ruledTables({ ...p, split: null }, body, pno, vocab);       // dichte Zeichnung neben der Tabelle: ganze Pfade statt einzelner Linien
-  if (seg.length < 5 || seg.length > 4000) return [];
+  if (seg.length > 4000 && p.split) return ruledTables({ ...p, split: null }, body, pno, vocab, before);       // dichte Zeichnung neben der Tabelle: ganze Pfade statt einzelner Linien
+  if (seg.length < 5 || seg.length > 4000) seg.length = 0;
   const group = seg.map((_, i) => i), root = (i) => { while (group[i] !== i) i = group[i] = group[group[i]]; return i; };
   const touch = (a, b, d) => a[0] <= b[2] + d && b[0] <= a[2] + d && a[1] <= b[3] + d && b[1] <= a[3] + d;
   for (let i = 0; i < seg.length; i++) for (let j = i + 1; j < seg.length; j++) if (root(i) !== root(j) && touch(seg[i].b, seg[j].b, 2.5)) group[root(i)] = root(j);
@@ -306,7 +306,7 @@ export function ruledTables(p, body, pno, vocab) {
   const text = p.frags.filter((f) => f.str.trim()), hasText = (c) => !!c && c.some((f) => f.str.trim());
   const linesOf = (frags) => cellLines(buildLines(frags.map((f) => ({ ...f })), pno)), hit = (v, list) => list.findIndex((e, i) => i < list.length - 1 && v > e && v <= list[i + 1]);
   const union = (parts) => { let sum = 0, to = -Infinity; for (const [a, z] of parts.sort((x, y) => x[0] - y[0])) { sum += Math.max(0, z - Math.max(a, to)); to = Math.max(to, z); } return sum; };
-  const out = [];
+  const found = [];
   for (const S of sets.values()) {
     const B = [Math.min(...S.map((s) => s.b[0])), Math.min(...S.map((s) => s.b[1])), Math.max(...S.map((s) => s.b[2])), Math.max(...S.map((s) => s.b[3]))];
     const edges = (T, v, len) => {                                         // Linien an derselben Stelle zusammenzählen: Welchen Teil der Tabelle decken sie ab?
@@ -332,11 +332,15 @@ export function ruledTables(p, body, pno, vocab) {
     const strokes = S.filter((s) => !s.area), lined = strokes.length < S.length && grid(strokes), [X, Y] = lined || grid(S) || [], T = lined ? strokes : S;
     if (!X || X.length > 12) continue;                                     // kein sauberes Gitter oder zu breit für einen Kindle
     if (p.images.some((im) => touch(im.bbox, B, -1)) || (p.split || p.boxes).some((b) => b[4] && touch(b, B, -1))) continue;       // Foto, Zeichnung, Häkchen: als Bild behalten
-    const C = X.length - 1, R = Y.length - 1, on = (v, list) => list.some((e) => Math.abs(e - v) < 4);
+    const on = (v, list) => list.some((e) => Math.abs(e - v) < 4);
     const bar = ({ area, v, b }) => area && v && !(on(b[0], X) && on(b[2], X) && on(b[1], Y) && on(b[3], Y)) && b[2] - b[0] < 0.8 * (X[hit(b[2] - 1, X) + 1] - X[Math.max(0, hit(b[0] + 1, X))])
       && !text.some((f) => f.x < b[2] && f.x + f.w > b[0] && f.base > b[1] && f.base < b[3] + 2);
-    if (S.some(bar)) continue;                                             // Balken, Zeitplan, Kästchen zum Ankreuzen
+    if (!S.some(bar)) found.push({ B, X, Y, T });                          // sonst Balken, Zeitplan, Kästchen zum Ankreuzen
+  }
 
+  const out = [];
+  for (const { B, X, Y, T, open, top } of found.concat(openTables(p, body, found, before))) {
+    const C = X.length - 1, R = Y.length - 1;
     const cells = Array.from({ length: R }, () => Array.from({ length: C }, () => []));
     for (const f of p.frags) {
       const r = hit(f.base - 0.3 * f.size, Y), c = hit(f.x + Math.min(f.w, 4) / 2 + 1, X);
@@ -370,7 +374,7 @@ export function ruledTables(p, body, pno, vocab) {
       const full = row.map((c) => (c ? linesOf(c) : [])).filter((c) => c.length), most = full.reduce((a, b) => (b.length > a.length ? b : a), []);
       const later = full.flatMap((c) => c.slice(1)), low = later.filter((l) => /^\p{Ll}/u.test(l.text)).length;
       const same = full.every((c) => c.length >= 0.6 * most.length && c.every((l) => most.some((m) => Math.abs(m.base - l.base) < 2.5)));
-      if (full.length < 2 || most.length < 2 || !same || low > 0.25 * later.length) return [row];
+      if (open || full.length < 2 || most.length < 2 || !same || low > 0.25 * later.length) return [row];
       return most.map((m) => row.map((c) => c && c.filter((f) => Math.abs(f.base - m.base) < 5)));
     });
     // Ein Stapel einzelner Einträge, der nicht zu den Nachbarspalten passt: lieber ein Bild als Durcheinander
@@ -380,7 +384,7 @@ export function ruledTables(p, body, pno, vocab) {
     const rows = parts.map((row) => row.map((frags, k) => {
       if (!frags) return null;
       const width = end(row, k) - X[k], paras = [];
-      linesOf(frags).forEach((l, i, L) => {
+      linesOf(frags.map((f) => (f.str.trim() ? f : { ...f, w: 0 }))).forEach((l, i, L) => {       // Leerzeichen zählen nicht zur Breite: pdf.js füllt damit die Lücke bis zur nächsten Spalte
         const a = L[i - 1];
         if (!a || starts(l) || l.base - a.base > 1.75 * l.size || (/[.!?:]["“”»«)]*$/.test(a.text) && a.x1 - a.x0 < 0.6 * width)) paras.push(new Para("p", pno));
         paras[paras.length - 1].addLine(l, vocab);
@@ -390,7 +394,314 @@ export function ruledTables(p, body, pno, vocab) {
     if (!rows.length) continue;
     const several = (row) => row.filter((c) => c?.length).length > 1, bold = (row) => row.every((c) => !c || c.every((q) => q.runs.every((r) => !r[0].trim() || r[1][0])));
     const h = rows.findIndex(several), head = h >= 0 && h < 2 && bold(rows[h]) && rows.slice(h + 1).some((row) => !bold(row)) ? h + 1 : 0;
-    out.push({ bbox: B, rows, head, widths: X.slice(1).map((x, i) => Math.round(100 * (x - X[i]) / (X[C] - X[0]))), pw: 0, ph: 0 });
+    out.push({ bbox: B, rows, open, head: top || (before ? 0 : head), widths: X.slice(1).map((x, i) => Math.round(100 * (x - X[i]) / (X[C] - X[0]))), pw: 0, ph: 0 });
+  }
+  return out;
+}
+
+/** Zwei Tabellen auf aufeinanderfolgenden Seiten sind eine: gleiche Spalten oder derselbe Kopf noch einmal. */
+export function sameTable([, rows, , widths], im) {
+  return widths.length === im.widths.length && (widths.every((w, k) => Math.abs(w - im.widths[k]) < 6) || (!!im.open && im.head > 0 && String(rows.slice(0, im.head)) === String(im.rows.slice(0, im.head))));
+}
+
+const NUMBER = /^[^\p{L}]*\d[^\p{L}]*%?$/u, LOWER = /^[^\p{L}\d]*\p{Ll}/u, FIGURE = /^[^\p{L}]*\d[^\p{L}]*(?:\p{L}{1,4}\.?)?%?$/u;
+
+/**
+ * Tabellen ohne senkrechte Linien, wie in fast jedem Fachaufsatz (Linie oben, unter dem Kopf, unten) und auf vielen Webseiten (Linie oder Farbstreifen je Zeile).
+ * Spalten sind die Lücken, die durch alle Zeilen gehen, Zeilen ergeben sich aus Linien, Abständen und Zeilenumbrüchen. Liefert das Gitter für ruledTables:
+ * [{ B, X, Y, T, top }], top = Zahl der Kopfzeilen. Im Zweifel nichts, dann bleibt alles beim Alten.
+ */
+function openTables(p, body, taken, before) {
+  const all = p.split || p.boxes, edges = [], rules = [];
+  for (const b of all) {
+    const h = b[3] - b[1];
+    if (b[4] || b[2] - b[0] <= 3 || h > 0.4 * p.h) continue;
+    if (h <= 2.5) edges.push([b[0], b[2], (b[1] + b[3]) / 2]); else if (h > 0.8 * body && h < 8 * body) edges.push([b[0], b[2], b[1], b[3]], [b[0], b[2], b[3], b[1]]);        // Farbstreifen: oben und unten
+  }
+  if (edges.length > 4000 || !(edges.length || before)) return [];
+  edges.sort((a, b) => a[2] - b[2]);
+  for (let i = 0; i < edges.length;) {                                     // Stücke auf gleicher Höhe verbinden: Word und Browser zeichnen Zelle für Zelle
+    let j = i, r = null; while (j < edges.length && edges[j][2] - edges[i][2] < 1.2) j++;
+    for (const [x0, x1, y, far] of edges.slice(i, j).sort((a, b) => a[0] - b[0])) if (r && x0 - r.x1 < 3) { r.x1 = Math.max(r.x1, x1); r.far &&= far; } else rules.push(r = { x0, x1, y, far, level: i });       // far: andere Kante eines Farbstreifens
+    i = j;
+  }
+  const sets = [], out = [], over = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  for (const r of rules) if (r.x1 - r.x0 > 60) { const s = sets.find(([q]) => Math.abs(q.x0 - r.x0) < 4 && Math.abs(q.x1 - r.x1) < 4); if (s) s.push(r); else sets.push([r]); }
+  // Die letzte Tabelle der Seite davor läuft hier weiter, ohne Kopf und oft ohne jede Linie
+  for (const d of before ? [0, before.shift] : []) if (!out.length && (!d || Math.abs(d) > 3)) {
+    const G = { ...before, X: before.X.map((x) => x + d), extent: before.extent.map((e) => e.map((x) => x + d)) }, x0 = G.X[0], x1 = G.X[G.X.length - 1];
+    out.push(...tablesBetween(p, body, [{ x0, x1, y: 0, end: true }, ...rules.filter((r) => !r.far && Math.abs(r.x0 - x0) < 4 && Math.abs(r.x1 - x1) < 4)], rules, all, (B) => taken.some((t) => over(t.B, B)) || p.images.some((im) => over(im.bbox, B)), G));
+  }
+  for (const S of sets) if (S.length <= 80 && (S.length > 1 || !S[0].far)) out.push(...tablesBetween(p, body, S, rules, all, (B) => taken.some((t) => over(t.B, B)) || out.some((t) => over(t.B, B)) || p.images.some((im) => over(im.bbox, B))));
+  return out;
+}
+
+/** Geschätzte Breite eines Zeichens, in Schriftgrößen. */
+const charWidth = (c) => (/[ilj.,;:'|!()[\]]/.test(c) ? 0.3 : /[ftrI\s-]/.test(c) ? 0.36 : /[mwMW%@]/.test(c) ? 0.86 : /\p{Lu}/u.test(c) ? 0.68 : 0.54);
+
+/** Ein Textstück am Leerzeichen trennen, das in der Lücke zwischen zwei Spalten liegt. */
+function halves(f, from, to) {
+  const w = [...f.str].map(charWidth), unit = f.w / w.reduce((a, b) => a + b, 0), chars = [...f.str];
+  let x = f.x, best = null;
+  chars.forEach((c, n) => {
+    const mid = x + (w[n] * unit) / 2, off = Math.max(from - mid, mid - to, 0);
+    if (/\s/.test(c) && n && n < chars.length - 1 && off < 0.5 * f.size && (!best || Math.abs(mid - (from + to) / 2) < Math.abs(best.mid - (from + to) / 2))) best = { n, mid };
+    x += w[n] * unit;
+  });
+  if (!best) return null;
+  const end = Math.max(from, Math.min(to, best.mid)) - 0.1 * f.size, start = Math.min(to, Math.max(from, best.mid)) + 0.1 * f.size;
+  return [{ ...f, str: chars.slice(0, best.n).join(""), w: end - f.x, eol: false }, { ...f, str: chars.slice(best.n + 1).join(""), x: start, w: f.x + f.w - start }];
+}
+
+/** Die Tabellen zwischen gleich breiten Linien S. */
+function tablesBetween(p, body, S, rules, all, busy, before) {
+  const { x0, x1 } = S[0], L = x0 - 4, Rt = x1 + 4, width = x1 - x0, out = [];
+  // Linie mit Lücken (je Spalte ein Stück) zählt mit, wenn sie vom linken bis zum rechten Rand reicht
+  const partial = rules.filter((r) => !S.includes(r) && r.x0 > L && r.x1 < Rt && r.x1 - r.x0 > 8), pieces = new Set();
+  for (const level of new Set(partial.map((r) => r.level))) {
+    const P = partial.filter((r) => r.level === level);
+    if (P.length > 1 && P[0].x0 < x0 + 4 && P[P.length - 1].x1 > x1 - 4 && P.reduce((n, r) => n + r.x1 - r.x0, 0) > 0.6 * width) { S.push({ x0, x1, y: P[0].y, split: true }); P.forEach((r) => pieces.add(r)); }
+  }
+  S.sort((a, b) => a.y - b.y);
+
+  // Gedruckte Zeilen in diesem Streifen der Seite, zerlegt in Stücke mit deutlichem Abstand
+  const lines = [], near = p.frags.filter((f) => f.str.trim() && f.x < Rt && f.x + f.w > L && f.base > S[0].y - 6 * body && (before || f.base < S[S.length - 1].y + 0.4 * p.h))
+    .map((f) => (/\S\s+$/.test(f.str) ? { ...f, from: f, w: Math.min(f.w, 1.1 * f.size * [...f.str.trimEnd()].reduce((n, c) => n + charWidth(c), 0)) } : f)).sort((a, b) => a.base - b.base);       // ein Leerzeichen am Ende reicht oft bis zur nächsten Spalte
+  for (const f of near) {
+    const r = lines[lines.length - 1];
+    if (r && f.base - r.base < 0.45 * Math.max(r.size, f.size)) { r.f.push(f); if (f.size > r.size) { r.size = f.size; r.base = f.base; } } else lines.push({ base: f.base, size: f.size, f: [f] });
+  }
+  const others = rules.filter((r) => r.x1 - r.x0 > 60 && (r.x1 < L || r.x0 > Rt) && r.y > S[0].y - 3 * body && r.y < S[S.length - 1].y + 3 * body);      // Tabelle daneben
+  const outside = p.frags.filter((f) => f.str.trim() && f.str.trim().length < 40 && (f.x + f.w <= L || f.x >= Rt) && !others.some((r) => f.x > r.x0 - 4 && f.x + f.w < r.x1 + 4));
+  const lone = (r) => r.cells.length === 1, cell = (f) => ({ x0: Math.min(...f.map((q) => q.x)), x1: Math.max(...f.map((q) => q.x + q.w)), f, bold: f.every((q) => q.bold), text: f.map((q, k) => (k && q.x - f[k - 1].x - f[k - 1].w > 0.12 * q.size ? " " : "") + q.str).join("").replace(/\s+/g, " ").trim() });
+  for (const r of lines) {
+    const groups = []; let end = 0;
+    for (const f of r.f.sort((a, b) => a.x - b.x)) { const g = groups[groups.length - 1]; if (g && (f.x - end < 0.6 * r.size || (/^[$€£¥]$/.test(g[g.length - 1].str.trim()) && /^[\d(]/.test(f.str.trim())))) { g.push(f); end = Math.max(end, f.x + f.w); } else { groups.push([f]); end = f.x + f.w; } }
+    r.cells = r.raw = groups.map(cell); r.y = r.base - 0.3 * r.size; r.wide = r.cells.some((c) => c.x0 < L || c.x1 > Rt);
+    r.beside = outside.some((f) => Math.abs(f.base - r.base) < 0.6 && (f.x < L ? f.x + f.w > L - 9 * r.size : f.x < Rt + 9 * r.size));
+  }
+  // Ein Farbstreifen zählt nur, wenn eine Tabellenzeile darin steht, nicht als Titelbalken oder Kasten um Quelltext
+  S = S.filter((s) => { const q = s.far ? lines.filter((r) => r.y > Math.min(s.y, s.far) && r.y < Math.max(s.y, s.far)) : []; return !s.far || (q.length && q.filter(lone).length <= 0.5 * q.length); });
+  const underline = (r) => near.some((f) => r.y > f.base && r.y - f.base < 0.28 * f.size && r.x0 > f.x - 2 && r.x1 < f.x + f.w + 2), marks = partial.filter((r) => !pieces.has(r) && !underline(r));
+  const letters = (t) => (t.match(/\p{Ll}/gu) || []).length, first = (r) => r.cells[0];
+  const prose = (c) => c.text.length >= 20 && /\S\s+\S+\s+\S/.test(c.text) && letters(c.text) > 0.6 * c.text.length;
+  const long = (r) => lone(r) && prose(first(r)) && first(r).x1 - first(r).x0 > 0.55 * width;
+  const title = (r) => lone(r) && (first(r).bold || /^[^\p{Ll}]*\p{Lu}[^\p{Ll}]*$/u.test(first(r).text));
+
+  const table = (i, j) => {
+    if (!before && S.slice(i, j + 1).every((s) => s.split)) return null;    // Schreiblinien eines Formulars
+    let y0 = S[i].y, y1 = S[j].y, Q = lines.filter((r) => r.y > y0 && r.y < y1);
+    for (const r of lines) r.cells = r.raw;
+    if (!Q.length || Q.some((r) => r.wide)) return null;
+    let bands = [];
+    for (let k = i; k < j; k++) { const q = Q.filter((r) => r.y > S[k].y && r.y < S[k + 1].y); if (q.length) bands.push(q); else if (S[k + 1].y - S[k].y > 5) return null; }      // leere Zeilen zum Ausfüllen
+    // Bildunterschrift, Überschrift oder Anmerkung zwischen den Linien bleibt Text
+    const start = bands[0], last = bands[bands.length - 1];
+    while (!before && start.length > 1 && lone(start[0]) && (long(start[0]) || /^(?:tab|fig|abb)/i.test(first(start[0]).text) || (bands.length === 1 && title(start[0])))) { start.shift(); y0 = start[0].base - 1.05 * start[0].size; }
+    let n = last.length; while (n > 1 && lone(last[n - 1])) n--;
+    n = last.findIndex((r, k) => k >= n && k && first(r).x0 < x0 + 0.1 * width && (long(r) || /^(?:[*†‡§]|note|source|anm|quelle|hinweis)/i.test(first(r).text)));
+    if (n > 0) { last.length = n; y1 = last[n - 1].base + 0.4 * last[n - 1].size; }
+    if (busy([x0, y0, x1, y1])) return null;
+    Q = bands.flat();
+    const multi = Q.filter((r) => !lone(r)), size = median(Q.map((r) => r.size)), lead = multi.slice(1).map((r, k) => r.base - multi[k].base).filter((d) => d > 0.75 * size), above = [];
+    if (!before && y0 === S[i].y) for (const r of lines.filter((q) => q.y < y0 && !(S[i - 1]?.y > q.y)).reverse()) {
+      const d = above.length ? above[0].base - r.base : y0 - r.base;
+      if (above.length > 3 || d > (above.length ? Math.max(1.45 * size, S[i].far ? 1.1 * median(lead) : 0) : 2.2 * size) || r.wide || r.cells.some(prose) || r.size > 1.2 * size) break;
+      above.unshift(r);
+    }
+    if (!above.some((r) => !lone(r))) above.length = 0;
+    if (!before) {
+    if (multi.length + Math.min(1, above.length) < 2 || multi.length < 0.4 * Q.length || Q.some((r) => r.size > 1.2 * size)) return null;
+    if (last.every(lone) || (bands.length > 1 && start.every(lone)) || bands.some((b) => b.length > 1 && title(b[b.length - 1]))) return null;                    // Überschrift mit Linie darunter, Quelltext mit Titelzeile
+    if (Q.some((r, k) => long(r) && (S.slice(i, j + 1).some((s) => s.far) || (Q[k + 1] && long(Q[k + 1]))))) return null;                                             // Fließtext zwischen zwei Tabellen oder Kästen
+    // Bezeichnungen links neben den Linien (Bilanz): gleiche Höhe oder viele kurze, verschieden lange Zeilen. Eine Textspalte daneben ist gleichmäßig breit
+    const labels = new Map(); for (const f of outside) if (f.x < L && f.x > L - 25 * size && f.base > y0 && f.base < y1) { const k = Math.round(f.base), e = labels.get(k) || [f.x, 0]; labels.set(k, [Math.min(e[0], f.x), Math.max(e[1], f.x + f.w)]); }
+    const span = [...labels.values()].map(([a, z]) => z - a), short = span.filter((w) => w < 0.6 * Math.max(...span)).length;
+    if (multi.filter((r) => r.beside).length > 0.6 * multi.length || (span.length > 0.5 * multi.length && short > 0.4 * span.length)) return null;
+    if (multi.filter((r) => r.cells.filter(prose).length > 1).length > 0.25 * Q.length && (bands.length < 2 || y1 - y0 > 0.5 * p.h)) return null;            // zweispaltiger Text zwischen Kopf- und Fußlinie
+    }
+
+    // Spalten: Streifen, die in (fast) allen Zeilen frei bleiben; die Kopfzeile legt nur die genaue Grenze mit fest
+    const W = Math.ceil(width) + 8, count = (list) => { const c = new Array(W).fill(0); for (const r of list) for (const q of r.cells) for (let x = Math.max(0, Math.floor(q.x0 - L)); x < Math.min(W, Math.ceil(q.x1 - L)); x++) c[x]++; return c; };
+    const strips = (base) => {
+      const cover = count(base), free = [], least = (base.length > 3 ? 0.45 : 0.8) * size;
+      for (let x = 0, a = -1; x <= W; x++) { const open = x < W && cover[x] <= 0.1 * base.length; if (open && a < 0) a = x; if (!open && a >= 0) { if (a > 5 && x < W - 5 && x - a >= least) free.push([a, x]); a = -1; } }
+      const both = (list) => ([a, z]) => list.filter((q) => q.some((c) => c.x1 - L <= a + 1) && q.some((c) => c.x0 - L >= z - 1)).length > 1, one = both(base.map((r) => r.cells)), all = both([...above, ...bands.flat().length ? bands.map((b) => ({ cells: b.flatMap((r) => r.cells) })) : []].map((r) => r.cells));
+      const group = ([a, z]) => z - a > 1.5 * size && base.filter((r) => r.cells.some((c) => Math.abs(c.x0 - L - z) < 1.5)).length > 2 && base.some((r) => r.cells.some((c) => c.x1 - L <= a + 1));
+      return free.filter((g) => one(g) || all(g) || group(g));
+    };
+    const later = multi.filter((r) => bands.length > 1 && (!start.includes(r) || r.cells.some((c) => NUMBER.test(c.text)))), whole = strips(multi.length > 1 ? multi : multi.concat(above.filter((r) => !lone(r)))), less = later.length > 1 ? strips(later) : [], inner = before ? before.X.slice(1, -1).map((x) => [x - L - 3, x - L + 3]) : less.length > whole.length ? less : whole;
+    // Genaue Grenze: was in allen Zeilen frei ist. Die Kopfzeilen von unten nach oben dazunehmen; eine Überschrift über mehrere Spalten lässt nichts frei und zählt nicht
+    const heads = [...start].reverse().concat([...above].reverse());
+    const cut = ([a, z]) => {
+      const minus = (G, r) => r.f.reduce((g, f) => g.flatMap(([u, v]) => (f.x >= v || f.x + f.w <= u ? [[u, v]] : [[u, f.x], [f.x + f.w, v]].filter(([p1, p2]) => p2 - p1 > 0.3))), G);
+      let G = [[L + a, L + z]]; const rest = [...Q.filter((r) => !start.includes(r)), ...heads];
+      for (const r of rest) { const g = minus(G, r); if (g.length) G = g; }
+      const [u, v] = G.reduce((m, g) => (g[1] - g[0] > m[1] - m[0] ? g : m)); return (u + v) / 2;
+    };
+    const X = before ? before.X.slice() : [x0, ...inner.map(cut), x1], C = X.length - 1;
+    if (C < 2 || C > 12) return null;
+
+    // Andere gezeichnete Kanten müssen auf Spaltengrenzen liegen (Farbstreifen, einzelne senkrechte Linien), sonst ist es ein Diagramm. Rahmen ringsum ohne Kopfzeile: Kasten
+    const edge = (x) => Math.abs(x - x0) < 5 || Math.abs(x - x1) < 5 || inner.some(([a, z]) => x > L + a - 3 && x < L + z + 3), B = [x0 + 1, y0 + 1, x1 - 1, y1 - 1];
+    if (all.some((b) => b[0] < B[2] && b[2] > B[0] && b[1] < B[3] && b[3] > B[1] && (b[4] || (b[3] - b[1] > 2.5 && Math.max(b[2] - b[0], b[3] - b[1]) > 4 && !(edge(b[0]) && edge(b[2])))))) return null;
+    if (!before && bands.length === 1 && [x0, x1].every((x) => all.reduce((n, b) => n + (Math.abs(b[0] - x) < 3 || Math.abs(b[2] - x) < 3 ? Math.max(0, Math.min(b[3], y1) - Math.max(b[1], y0)) : 0), 0) > 0.7 * (y1 - y0))) return null;
+
+    // Zellen den Spalten zuordnen. Eng gesetzte Köpfe („Correlation p-Value“) an der Spaltengrenze trennen, wenn dort eine Lücke ist
+    const crosses = (c, k) => c.x0 < X[k] - 0.5 && c.x1 > X[k] + 0.5, own = X.slice(1).map((x, k) => multi.flatMap((r) => r.cells).filter((c) => c.x0 > X[k] - 2 && c.x1 < x + 2)), wide = own.map((q) => Math.max(0, ...q.map((c) => c.x1 - c.x0)));
+    const fit = (q, k) => { const o = own[k].filter((c) => !start.some((r) => r.cells.includes(c))), l = Math.min(...o.map((c) => c.x0)), e = Math.max(...o.map((c) => c.x1)); return o.length > 0 && (Math.abs(q.x0 - l) < 0.6 * size || Math.abs(q.x1 - e) < 0.3 * size || Math.abs(q.x0 + q.x1 - l - e) < 1.6 * size); };
+    const pairs = new Map(), place = (r, below) => {
+      for (let k = 1; k < C; k++) r.cells = r.cells.flatMap((c) => {
+        if (!crosses(c, k) || (below && [k - 1, k].every((m) => below.at[m] && !below.at[m].some((q) => crosses(q, k)))) || (lone(r) && C > 2)) return [c];          // eigene Köpfe darunter: Überschrift über mehrere Spalten
+        const n = c.f.findIndex((f, m) => m && f.x > X[k] - 0.5 && c.f[m - 1].x + c.f[m - 1].w < X[k] + 0.5);
+        if (n > 0) { const two = [cell(c.f.slice(0, n)), cell(c.f.slice(n))]; return c.f[n].x - two[0].x1 > 0.3 * size || fit(two[0], k - 1) || fit(two[1], k) ? two : [c]; }
+        const m = c.f.findIndex((f) => f.x < X[k] && f.x + f.w > X[k]), two = m >= 0 && halves(c.f[m], L + inner[k - 1][0], L + inner[k - 1][1]);                // pdf.js liefert „Item Description“ als ein Stück
+        if (!two || !(fit(cell([two[1], ...c.f.slice(m + 1)]), k) || fit(cell([...c.f.slice(0, m), two[0]]), k - 1))) return [c];
+        pairs.set(c.f[m].from || c.f[m], two); X[k] = (two[0].x + two[0].w + two[1].x) / 2;
+        return [cell([...c.f.slice(0, m), two[0]]), cell([two[1], ...c.f.slice(m + 1)])];
+      });
+      r.at = [];
+      for (const c of r.cells) { const m = Math.min(c.x0 + 2, (c.x0 + c.x1) / 2); let k = 0; while (k < C - 1 && m > X[k + 1]) k++; (r.at[k] ||= []).push(c); }
+      r.keys = Object.keys(r.at).map(Number); r.crossed = r.cells.some((c) => X.some((_, k) => k && k < C && crosses(c, k)));
+      return r;
+    };
+    for (const b of bands) b.reduceRight((below, r) => place(r, b === start ? below : null), null);
+    const text = (r, k) => (r.at[k] || []).map((c) => c.text).join(" "), column = (k) => Q.map((r) => text(r, k)).filter(Boolean), end = column(C - 1).filter((t) => /^\d+$/.test(t)).map(Number), rising = end.every((n, k) => !k || n >= end[k - 1]);
+    const figures = (k) => { const q = column(k); return q.length > 1 && q.filter((t) => FIGURE.test(t)).length >= 0.6 * q.length; }, named0 = above.length > 0 || start[0].cells.every((c) => c.bold);
+    if (!before) {
+    if (bands.length === 1 && (Q.length + (S[j].end ? 1 : 0) < (C > 2 ? 3 : 4) || (!S[j].end && y1 - y0 > 0.45 * p.h && !X.every((_, k) => k === C || figures(k))) || (C > 2 && end.length > 3 && end.length > 0.8 * Q.length && rising && X.some((_, k) => k < C - 1 && column(k).filter((t) => /\p{L}{2}/u.test(t)).length > 0.5 * column(k).length)))) return null;
+    if (C === 2 && end.length > 1 && end.length > 0.6 * multi.length && rising && NUMBER.test(text(Q[0], 1) || "1")) return null;                               // Inhaltsverzeichnis, Register
+    if (C === 2 && column(0).every((t) => /^[^\p{L}\d]$/u.test(t))) return null;             // Aufzählung in einem Kasten
+    const remark = (t) => /^(?:#|\/\/|\/\*|--|;|▷)/.test(t), remarks = (k, n) => { const q = column(k); return q.length >= n * Q.length && q.filter(remark).length > 0.8 * q.length; };
+    if (bands.length === 1 && !named0 && !X.some((_, k) => k && k < C && (figures(k) || remarks(k, 0.8)))) return null;                                                             // ohne Kopf und Zahlen: Briefkopf, Dialog, Titelblatt
+    const counted = Q.map((r) => +(/^(\d{1,4})\s*[:.)]?(?:\s|$)/.exec(first(r).text)?.[1] ?? NaN)), next = counted.filter((n, k) => k && n === counted[k - 1] + 1).length;
+    if (C === 2 && (next > 0.6 * (Q.length - 1) && !/\p{L}/u.test(text(start[0], 0).slice(0, 1)) || (!named0 && column(0).length > 2 && column(0).every((t, k, q) => /^\d+$/.test(t) && (!k || +t > +q[k - 1]))))) return false;     // Zeilennummern, Seitenzahlen links
+    if (X.some((_, k) => { const q = k && k < C ? column(k) : []; return q.length && q.length < 0.7 * Q.length && q.filter(remark).length > 0.6 * q.length; })) return false;           // Quelltext mit Kommentaren
+    if (C === 2 && column(0).filter((t) => /^\d+[.:]?$/.test(t)).length > 0.7 * Q.length && !start.some((r) => /\p{L}/u.test(text(r, 0)))) return null;         // Quelltext mit Zeilennummern
+    }
+
+    // Überschrift über mehrere Spalten ohne Linie darunter: so aufteilen, dass jede in der Mitte ihrer Spalten steht
+    const extent = X.slice(1).map((_, k) => { const o = Q.filter((r) => !start.includes(r) || r === start[start.length - 1]).flatMap((r) => r.at[k] || []).filter((c) => !X.some((_, m) => m && m < C && crosses(c, m))); return o.length ? [Math.min(...o.map((c) => c.x0)), Math.max(...o.map((c) => c.x1))] : [X[k], X[k + 1]]; });
+    const spread = (r, below) => {
+      const q = r.keys.filter((k) => k), n = q.length;
+      if (!n || n >= C - 1 || r.keys.some((k) => r.at[k].length > 1)) return [];
+      const small = (t) => /^[(\p{Ll}]/u.test(t);
+      if (below && q.some((k) => small(text(below, k))) && below.keys.some((k) => k && !small(text(below, k)))) return [];                                         // „Einnahmen / (Taler)“ ist ein Umbruch
+      let best = null; const mid = (k) => (r.at[k][0].x0 + r.at[k][0].x1) / 2;
+      const go = (m, a, off, list) => {
+        if (m === n) { if (a === C && (!best || off < best.off)) best = { off, list }; return; }
+        for (let b = q[m]; b < (m < n - 1 ? q[m + 1] : C); b++) { const d = Math.abs((extent[a][0] + extent[b][1]) / 2 - mid(q[m])); if (q[m] >= a && d < 1.3 * size) go(m + 1, b + 1, off + d, [...list, [a, b]]); }
+      };
+      go(0, 1, 0, []);
+      return best ? best.list.filter(([a, b]) => b > a) : [];
+    };
+
+    // Zeile über der ersten Linie (Kopf) und Zeilen unter der letzten, die in dieselben Spalten passen, gehören dazu
+    const wordy = X.map((_, k) => Q.some((r) => (r.at[k] || []).some(prose))), fits = (r, below, last) => !r.wide && !(last ? long(r) : r.cells.some(prose)) && !place(r, below).crossed && r.cells.every((c) => c.x0 > x0 - 3 && c.x1 < x1 + 3) && r.size < 1.2 * size;
+    const gaps = Q.slice(1).map((r, k) => r.base - Q[k].base).filter((d) => d > 0.75 * size), after = lines.filter((r) => r.y > y1), up = [], down = [];
+    for (const r of above.reverse()) { if (!fits(r, up[0])) break; up.unshift(r); }
+    const wrapped = ([a, ...rest]) => { const c = a.cells[0], k = a.keys[0], b = rest.find((r) => r.at[k]), u = b?.at[k][0]; return u && k > 0 && rest[0].base - a.base < 1.3 * size && b.base - a.base < 1.7 * size && c.bold === u.bold && c.x0 > extent[k][0] - 0.5 * size && c.x1 < extent[k][1] + 0.5 * size; };          // „Unit / price“
+    while (up.length && lone(up[0]) && !wrapped(up) && !(up[1] && up[0].cells[0].x0 > X[1] - 2 && spread(up[0], up[1]).length)) up.shift();
+    if (!up.some((r) => !lone(r))) up.length = 0;
+    if (y1 === S[j].y && bands.length > 1) for (const r of after) { const d = r.base - (down.length ? down[down.length - 1].base : last[last.length - 1].base); if (d > 1.35 * Math.max(...gaps) || lone(r) || !fits(r, null, true) || r.cells.some((c, k) => prose(c) && !wordy[r.keys[k]]) || S.some((q) => q.y > y1 && q.y < r.y)) break; down.push(r); }
+    if (S[j].end && !before) {                                                        // nur eine Linie: Kopf für alle Spalten, dazu Zahlen oder fetter Kopf. Kolumnentitel mit Linie zählt nicht
+      const h = up[up.length - 1]; if (!h || h.keys.length < C - 1 || !(X.some((_, k) => k && k < C && figures(k)) || (C > 2 && up.every((r) => r.cells.every((c) => c.bold))))) return null;
+      if (!p.frags.some((f) => f.str.trim() && f.base < up[0].base - 0.5 * size) && h.cells.length < 4 && h.cells.some((c) => /^(?:\d{1,4}|[ivxlc]+)$/i.test(c.text))) return null;
+    }
+    if (up.length && !busy([x0, up[0].base - up[0].size, x1, y1])) { bands.unshift(up); y0 = up[0].base - up[0].size; } else up.length = 0;
+    if (down.length && !busy([x0, y0, x1, down[down.length - 1].base + 0.4 * size])) { bands.push(...down.map((r) => [r])); y1 = down[down.length - 1].base + 0.4 * size; }
+    if (all.some((b) => b[2] - b[0] < 2.5 && b[0] > x0 + 5 && b[2] < x1 - 5 && ((b[1] < y0 - 6 && b[3] > y0 - 3) || (b[3] > y1 + 6 && b[1] < y1 + 3)))) return null;                  // senkrechte Linie läuft weiter: Teil eines größeren Gitters
+    if (!before && S.slice(i, j + 1).some((s) => s.far)) {                            // Streifen: die Zeile vor dem ersten Streifen gehört nicht zum Kopf
+      const b = bands[0]; let h = b.findIndex((r) => r.keys.some((k) => k && FIGURE.test(text(r, k)))); if (h < 1 && b[0].cells.every((c) => c.bold)) h = b.findIndex((r) => !r.cells.every((c) => c.bold));
+      if (h > 0) bands.splice(0, 1, b.slice(0, h), b.slice(h));
+    }
+    Q = bands.flat();
+
+    // Zeilen. Steht (fast) überall eine Linie dazwischen, ist jedes Feld zwischen zwei Linien eine Zeile, auch wenn darin Text umbricht
+    const numbers = (list) => X.some((_, k) => list.filter((r) => NUMBER.test(text(r, k))).length > 1), stack = (b) => b.length > 1 && (numbers(b) || (b.every((r) => r.keys.length > 1) && b.slice(1).filter((r) => LOWER.test(text(r, r.keys[0]))).length < 0.5 * (b.length - 1)));
+    const headRow = bands[0], bold = headRow.every((r) => r.cells.every((c) => c.bold)), digits = (list, k) => list.filter((r) => /\d/.test(text(r, k))).length, all1 = headRow.every((r) => r.keys.length === C);
+    const named = Q.filter((r) => r.at[0]?.every((c) => c.bold)).length > 0.6 * Q.length && !bold;                                                                // fette Bezeichnungen in der ersten Spalte: kein Kopf
+    const isHead = bold || !named && (!headRow.some((r) => r.keys.some((k) => k && /\d/.test(text(r, k)))) && X.some((_, k) => k && digits(bands.slice(1).flat(), k) > 0.5 * (bands.length - 1)));
+    const flat = 3 * bands.slice(1).filter(stack).length <= bands.length - 1, headed = !before && bands.length > 1 && headRow.length < 6 && !numbers(headRow) && !(flat && bands.length > 3 && !isHead) && !(all1 && !bold && headRow.length > 2);
+    const inside = bands.slice(headed ? 1 : 0), ruled = inside.length > 1 && 3 * inside.filter(stack).length <= inside.length;
+    const apart = all1 && !bold && headRow.slice(1).every((r) => r.cells.filter((c) => LOWER.test(c.text) || /^[([]/.test(c.text)).length < 0.5 * C);           // zweizeiliger Kopf, in dem jede Spalte zwei Einträge hat
+    const steps = bands.flatMap((b) => b.slice(1).map((r, k) => r.base - b[k].base)).filter((d) => d > 0.75 * size), pitch = Math.min(...steps), tight = (d) => d < 1.2 * pitch, loose = steps.some((d) => d > 1.3 * pitch);
+    const wraps = (a, b, k) => { const t = text(a, k), n = text(b, k), c = b.at[k][0]; if (!t) return false; if (/\p{L}[-\u2010]$|[=(+×/–-]$/u.test(t)) return true; if (NUMBER.test(n) || !/\p{L}/u.test(n)) return false; const word = (c.x1 - c.x0) * (/^\S+/.exec(c.text)?.[0].length || 1) / Math.max(1, c.text.length); return a.at[k][a.at[k].length - 1].x1 - a.at[k][0].x0 + word + 0.2 * size > wide[k] && (LOWER.test(n) || /\S\s+\S/.test(t)); };
+    const full = (a, b) => (b.at[0] && b.keys.length > 1) || b.keys.some((k) => NUMBER.test(text(b, k)) && NUMBER.test(text(a, k)));
+    const near2 = inside.flatMap((b) => b.slice(1).map((r, k) => [b[k], r])).filter(([a, b]) => tight(b.base - a.base) && b.base - a.base > 0.75 * size), dense = near2.filter(([a, b]) => full(a, b)).length > 0.3 * near2.length;
+    const labelled = Q.filter((r) => r.at[0]).length > 0.6 * Q.length;
+    const goesOn = (a, b, filled) => {
+      const d = b.base - a.base;
+      if (d < 0.75 * size) return true;                                    // Zellen stehen mittig: Zeilen greifen ineinander
+      if (loose && !dense) return tight(d);
+      if (loose && !tight(d)) return false;
+      if (b.at[0] && a.keys.length === 1 && a.at[0] && b.keys.length > 1) return LOWER.test(text(b, 0)) && wraps(a, b, 0);                                       // Zahlen neben der letzten Zeile einer langen Bezeichnung
+      if (!b.at[0] && labelled && b.keys.length < filled.size && b.keys.every((k) => filled.has(k) && (!NUMBER.test(text(b, k)) || /\p{L}[.,]?$/u.test(text(a, k))))) return true;
+      if (!b.at[0] && C > 2 && b.keys.every((k) => filled.has(k) && LOWER.test(text(b, k))) && (filled.size - b.keys.length > 1 || b.keys.some((k) => wraps(a, b, k)))) return true;
+      return b.keys.every((k) => wraps(a, b, k)) && [...filled].some((k) => !b.at[k]);
+    };
+    const Y = [y0]; let top = 0;
+    bands.forEach((band, n) => {
+      const head = headed && !n; let filled = new Set();
+      band.forEach((b, k) => {
+        const a = band[k - 1], line = a && marks.find((r) => r.y > a.y && r.y < b.y);
+        if (a && !line && (head ? (!apart && !a.crossed && !(b.keys.length > a.keys.length && spread(a, b).length)) || (b.crossed && lone(a) && lone(b)) : (ruled && !numbers(band)) || goesOn(a, b, filled))) { b.keys.forEach((q) => filled.add(q)); return; }
+        filled = new Set(b.keys);
+        if (a) Y.push(line ? line.y : (a.base + 0.25 * a.size + b.base - 0.8 * b.size) / 2);
+        else if (n) { const c = bands[n - 1], q = c[c.length - 1], r = S.filter((s) => s.y > q.y && s.y < b.y).pop(); Y.push(r ? r.y : (q.base + 0.25 * q.size + b.base - 0.8 * b.size) / 2); }
+        if (head) top++;
+      });
+    });
+    Y.push(y1);
+    const T = [0, C].map((k) => ({ v: true, at: X[k], a: y0, z: y1 })).concat(Y.map((at) => ({ v: false, at, a: X[0], z: X[C] })));
+    for (let r = 0; r < Y.length - 1; r++) {
+      const own = Q.filter((q) => q.y > Y[r] && q.y < Y[r + 1]), wideHead = r < top - 1 && own.length === 1 ? spread(own[0]) : [], under = marks.filter((q) => Math.abs(q.y - Y[r + 1]) < 2.5);                                      // Teillinie unter einer Überschrift: so breit ist sie
+      for (let k = 1; k < C; k++) if (!own.some((q) => q.cells.some((c) => crosses(c, k))) && !(wideHead.length ? wideHead.some(([a, z]) => k > a && k <= z) : under.some((q) => q.x0 < X[k] - 3 && q.x1 > X[k] + 3))) T.push({ v: true, at: X[k], a: Y[r], z: Y[r + 1] });
+    }
+    if ((ruled || up.length) && !isHead && !S[j].end) top = 0;
+    for (const f of near) if (f.from && f.base > y0 && f.base < y1 && !pairs.has(f.from)) pairs.set(f.from, [f]);
+    if (pairs.size) p.frags = p.frags.flatMap((f) => pairs.get(f) || [f]);
+    const steps2 = Q.slice(1).map((r, k) => r.base - Q[k].base);
+    return { B: [x0, y0, x1, y1], X, Y, T, open: { X, extent, size, step: Math.max(before?.step || 0, ...steps2) }, top: top < 5 && top < Y.length - 1 ? top : 0 };
+  };
+  if (before) {
+    const { X, extent, size } = before, C = X.length - 1, at = (c) => X.findIndex((x, k) => k && (c.x0 + c.x1) / 2 < x) - 1;
+    const fits = (r) => !r.wide && r.size < 1.2 * size && r.size > 0.8 * size && r.cells.every((c) => at(c) >= 0 && c.x0 > X[at(c)] - 2 && c.x1 < X[at(c) + 1] + 2);
+    const exact = (r) => r.cells.filter((c) => { const [a, z] = extent[at(c)]; return Math.abs(c.x0 - a) < 2.5 || Math.abs(c.x1 - z) < 2.5 || Math.abs(c.x0 + c.x1 - a - z) < 5; }).length >= 0.6 * r.cells.length;
+    let n = lines.findIndex((r, k) => k < 5 && r.y < 0.25 * p.h && !lone(r) && fits(r) && exact(r)); const rows = [];
+    while (n > 0 && lone(lines[n - 1]) && fits(lines[n - 1]) && lines[n].base - lines[n - 1].base < Math.max(1.3 * before.step, 2 * size) && lines[n - 1].y > 0.05 * p.h) n--;       // Rest einer mehrzeiligen Zelle
+    if (n < 0 || lines.slice(0, n).some((r) => r.y > 0.12 * p.h)) return [];
+    for (const r of lines.slice(n)) {
+      if (rows.length && r.base - rows[rows.length - 1].base > 1.3 * Math.max(before.step, 1.2 * size)) break;
+      if (!fits(r)) { if (rows.length && r.cells.length > 1 && !r.wide) return []; break; }                          // die Spalten liegen anders: eine neue Tabelle
+      rows.push(r);
+    }
+    while (lone(rows[rows.length - 1]) && !(rows[rows.length - 1].base - rows[rows.length - 2].base < 1.3 * size)) rows.pop();
+    const multi = rows.filter((r) => !lone(r)), e = rows[rows.length - 1], real = S.filter((s) => !s.end);
+    if (multi.filter(exact).length < 0.6 * multi.length || (C > 2 && multi.length === 1 && multi[0].cells.length < C - 1)) return [];
+    S = [{ x0, x1, y: rows[0].base - 1.05 * size, end: true }, ...real.filter((s) => s.y > rows[0].y && s.y < e.y), real.find((s) => s.y > e.y && s.y < e.base + 1.5 * size) || { x0, x1, y: e.base + 0.4 * size, end: true }];
+    const t = table(0, S.length - 1);
+    return t ? [t] : [];
+  }
+  for (let i = 0; i < S.length - 1; i++) for (let j = Math.min(S.length - 1, i + 60); j > i; j--) {
+    const t = !out.some((q) => q.B[3] > S[i].y + 1) && table(i, j);
+    if (t) out.push(t);
+    if (t || t === false) { i = j; break; }
+  }
+  // Nur unter dem Kopf eine Linie, oder die Tabelle geht auf der nächsten Seite weiter: Die Zeilen darunter zählen mit, solange sie in Spalten stehen
+  for (const s of S.filter((r) => !r.far && !r.split && !out.some((t) => r.y > t.B[1] - 3 && r.y < t.B[3] + 3))) {
+    const under = lines.filter((r) => r.y > s.y && !(S.some((q) => q.y > s.y + 1 && q.y < r.y))), rows = [], step = [];
+    for (const r of under) {
+      const last = rows[rows.length - 1], d = last ? r.base - last.base : 0;
+      if (last ? d > Math.max(1.5 * r.size, 1.35 * Math.max(...step, 0)) && !(rows.length === 1 && d < 3 * r.size) : r.base - s.y > 3 * r.size) break;
+      if (r.wide || long(r) || r.size > 1.2 * (last || r).size || (lone(r) && /^(?:tab|fig|abb|note|source|quelle|anm)/i.test(first(r).text))) break;
+      if (last) step.push(d); rows.push(r);
+    }
+    while (rows.length && lone(rows[rows.length - 1]) && !(step[step.length - 1] < 1.3 * rows[0].size)) { rows.pop(); step.pop(); }
+    if (!rows.length) continue;
+    const e = rows[rows.length - 1], n = S.indexOf(s); S.splice(n + 1, 0, { x0, x1, y: e.base + 0.4 * e.size, end: true });
+    const t = table(n, n + 1);
+    if (t) out.push(t); S.splice(n + 1, 1);
   }
   return out;
 }
@@ -400,12 +711,32 @@ export function carriesOn(rows, more, { widths, bbox }) {
   const end = rows[rows.length - 1], row = more[0], open = (r) => !r[0]?.length && r.some((c) => c?.length), lines = (c) => (c || []).reduce((n, q) => n + q.lines.length, 0);
   const filled = row.map((c, k) => [c, end[k], k]).filter(([c]) => c?.length);
   if (!open(row)) return false;
-  if ((filled.length === 1 && row.length > 2) || filled.some(([c]) => /^\p{Ll}/u.test(c[0].text))) return true;
+  // Eine Zeile bricht mitten im Text um: In jeder Zelle hätte das nächste Wort nicht mehr gepasst, oder dort endet ein Absatz. "klein" | "4,10" und darunter "groß" | "5,90" sind zwei Zeilen
+  const wide = (k) => { let z = k + 1; while (row[z] === null) z++; return widths.slice(k, z).reduce((n, w) => n + w, 0) / 100 * (bbox[2] - bbox[0]); };
+  const low = (c) => /^\p{Ll}/u.test(c[0].text), done = ([c, e]) => !low(c) && /[.!?:;]["“”»«)]*$/.test(e?.[e.length - 1]?.text || "");
+  const full = ([c, e, k]) => { const a = e?.[e.length - 1]?.last, b = c[0].first; return !!a && !!b && (/[-\u2010\u00ad]$/.test(a.text) || wide(k) - (a.x1 - a.x0) < (b.x1 - b.x0) * b.text.split(" ")[0].length / b.text.length + 18); };
+  const long = ([c, e]) => lines(c) > 1 || lines(e) > 1 || /\S\s+\S|[-\u2010\u00ad]$/.test(e[e.length - 1].text);        // ein einzelnes Wort füllt eine schmale Spalte auch zufällig
+  if (filled.every((q) => full(q) || done(q)) && ((filled.length === 1 && row.length > 2) || filled.some((q) => low(q[0]) && full(q) && long(q)))) return true;
   // Alle anderen Zeilen haben eine erste Zelle: Dann ist das der Rest einer mehrzeiligen Zeile
   if (![...rows.slice(1), ...more.slice(1)].some(open)) return filled.some(([c, e]) => lines(c) > 1 || lines(e) > 1);
-  // Tabelle mit verbundenen Zellen: nur wenn das nächste Wort nirgends mehr in die Zeile gepasst hätte und schon mehrere Zeilen dastehen
-  const wide = (k) => { let z = k + 1; while (row[z] === null) z++; return widths.slice(k, z).reduce((n, w) => n + w, 0) / 100 * (bbox[2] - bbox[0]); };
-  return filled.every(([c, e, k]) => { const a = e?.[e.length - 1]?.last, b = c[0].first; return a && b && wide(k) - (a.x1 - a.x0) < (b.x1 - b.x0) * b.text.split(" ")[0].length / b.text.length + 14; }) && filled.some(([, e]) => e[e.length - 1].lines.length > 1);
+  return filled.every(full) && filled.some(([, e]) => lines(e) > 1);       // Tabelle mit verbundenen Zellen: nur wenn schon mehrere Zeilen dastehen
+}
+
+/** Eine Zeile ohne das, was schon in der Tabelle steht. Manche PDFs schreiben quer über die Spalten: Was links und rechts davon steht, bleibt Text. */
+function beside(l, t) {
+  const text = l.frags.filter((f) => f.str.trim()), out = text.filter((f) => { const x = f.x + Math.min(f.w, 4) / 2 + 1, y = f.base - 0.3 * f.size; return !(x > t[0] && x <= t[2] && y > t[1] && y <= t[3]); });
+  return out.length === text.length ? [l] : apart(l, out, t);
+}
+
+/** Dasselbe neben einem Bild: Nur ganze Satzstücke bleiben, Beschriftungen gehören zum Bild. */
+const past = (l, t) => apart(l, l.frags.filter((f) => f.str.trim() && (f.x + f.w < t[0] + 2 || f.x > t[2] - 2)), t).filter((r) => r.text.length > 20);
+const apart = (l, frags, t) => [frags.filter((f) => f.x < t[0]), frags.filter((f) => f.x >= t[0])].flatMap((q) => buildLines(q.map((f) => ({ ...f, eol: false })), l.page));
+
+/** Steht am Ende der Seite davor eine Tabelle ohne senkrechte Linien, nur noch die Seitenzahl darunter? Dann gelten ihre Spalten hier weiter. */
+function unfinished(q, p) {
+  const t = q?.tables?.reduce((a, b) => (a && a.bbox[3] > b.bbox[3] ? a : b), null), left = (r) => Math.min(...r.frags.filter((f) => f.str.trim()).map((f) => f.x));
+  const below = t?.open ? q.lines.filter((l) => l.base > t.bbox[3] + 2) : [];
+  return t?.open && below.length < 3 && below.every((l) => l.base > 0.88 * q.h) ? { ...t.open, shift: left(p) - left(q) } : null;
 }
 
 /** Diagramme, Zeichnungen und Tabellen mit Linien bleiben als Bild erhalten – als Text wären sie nur Wortschnipsel. */
@@ -535,8 +866,8 @@ export function sortPages(pages) {
   const vocab = pages.vocab = vocabulary(pages); vocab.unbroken = !hyphenates(pages.flatMap((p) => p.lines), vocab);
   pages.forEach((p, i) => {
     if (p.turned || (p.picture && p.images.length)) return;
-    p.tables = ruledTables(p, body, i, vocab);
-    for (const { bbox: t } of p.tables) { p.lines = p.lines.filter((l) => !inside(l, t)); p.boxes = p.boxes.filter((b) => !(b[0] >= t[0] - 3 && b[1] >= t[1] - 3 && b[2] <= t[2] + 3 && b[3] <= t[3] + 3)); }
+    p.tables = ruledTables(p, body, i, vocab, unfinished(pages[i - 1], p));
+    for (const { bbox: t } of p.tables) { p.lines = p.lines.flatMap((l) => beside(l, t)); p.boxes = p.boxes.filter((b) => !(b[0] >= t[0] - 3 && b[1] >= t[1] - 3 && b[2] <= t[2] + 3 && b[3] <= t[3] + 3)); }
     if (p.tables.length && !p.images.length && p.boxes.length < 40) p.picture = false;
   });
   for (const p of pages) if (!p.picture) { p.figures = figureRegions(p, body); for (const b of p.figures) places.set(place(b), (places.get(place(b)) || 0) + 1); }
@@ -547,9 +878,9 @@ export function sortPages(pages) {
     p.keep = p.keep.filter((im) => !regions.some((b) => { const x = (im.bbox[0] + im.bbox[2]) / 2, y = (im.bbox[1] + im.bbox[3]) / 2; return x > b[0] && x < b[2] && y > b[1] && y < b[3]; }))
       .concat(regions.map((bbox) => ({ bbox, pw: 2.5 * (bbox[2] - bbox[0]), ph: 2.5 * (bbox[3] - bbox[1]), drawn: true })));
     p.keep = joinNeighbours(p.keep, p).concat(p.tables || []);
-    for (const { bbox, drawn } of p.keep) {                                // Was im Bild steht, nicht noch einmal als Text
-      const L = p.lines.filter((l) => inside(l, bbox));
-      if (drawn || L.filter((l) => isProse(l, bbox, body)).length < 4) p.lines = p.lines.filter((l) => !L.includes(l));
+    for (const { bbox, drawn, rows } of p.keep) {                          // Was im Bild steht, nicht noch einmal als Text
+      const L = rows ? [] : p.lines.filter((l) => inside(l, bbox));
+      if (drawn || L.filter((l) => isProse(l, bbox, body)).length < 4) p.lines = p.lines.flatMap((l) => (L.includes(l) ? past(l, bbox) : [l]));
     }
   }
 }
@@ -712,7 +1043,7 @@ export async function convertPdf(pdfjs, data, opts = {}) {
       } else if (it[0] === "pic") {
         const im = it[1], no = pages.findIndex((p) => p.keep.includes(im));
         if (im.rows) {                                                     // läuft die Tabelle auf der nächsten Seite weiter, bleibt es eine (Kopfzeile nur einmal)
-          const last = items[items.length - 1], same = last?.[0] === "table" && last[2] === no - 1 && last[3].length === im.widths.length && last[3].every((w, k) => Math.abs(w - im.widths[k]) < 6);
+          const last = items[items.length - 1], same = last?.[0] === "table" && last[2] === no - 1 && sameTable(last, im);
           if (same) {
             const top = im.head || 1, more = im.rows.slice(String(last[1].slice(0, top)) === String(im.rows.slice(0, top)) ? top : 0), end = last[1][last[1].length - 1];
             if (more[0] && carriesOn(last[1], more, im)) more.shift().forEach((c, k) => { if (!c?.length || !end[k]) return; if (end[k].length) end[k][end[k].length - 1].merge(c.shift(), pages.vocab); end[k].push(...c); });     // Zeile über den Seitenwechsel
